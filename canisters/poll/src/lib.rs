@@ -307,7 +307,10 @@ const STATE_FORMAT: u32 = 3;
 #[ic_cdk::pre_upgrade]
 fn pre_upgrade() {
     STORE.with(|s| {
-        ic_cdk::storage::stable_save((STATE_FORMAT, s.borrow().clone()))
+        // Borrowed, not cloned: a store near the heap's limit has no room
+        // for a second copy of itself, and an upgrade that cannot save
+        // cannot happen.
+        ic_cdk::storage::stable_save((STATE_FORMAT, &*s.borrow()))
             .expect("failed to write state to stable memory");
     });
 }
