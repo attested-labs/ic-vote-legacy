@@ -300,6 +300,19 @@ function witness(leaves, index) {
 
 // --- the verdict ----------------------------------------------------------
 
+group("what a voter is shown is what the signature covers (election-hash.js ballotText)", () => {
+  // The manifest is hashed and the choice signed against that hash, as a
+  // number. The view is another query's answer: one that swapped two
+  // options must not change what is shown beside each number.
+  const manifest = { id: 7, title: "Budget", question: "Adopt it?", options: ["Yes", "No"], manifest_hash: "ignored" };
+  const lying = { id: 7, title: "Budget", question: "Reject it?", options: ["No", "Yes"], phase: { Open: null } };
+  check("an open election: the manifest's text and order, whatever the view says", eh.ballotText(lying, manifest), { id: 7, title: "Budget", question: "Adopt it?", options: ["Yes", "No"] });
+  check("a draft with no manifest: the view's", eh.ballotText(lying, null), { id: 7, title: "Budget", question: "Reject it?", options: ["No", "Yes"] });
+  // And the page asks nothing else for them.
+  const app = readFileSync(new URL("../site/app.js", import.meta.url), "utf8");
+  check("app.js reads no title, question or options off the view", /\bview\.(title|question|options)\b/.test(app), false);
+});
+
 group("what the page shows first (verifier.js firstView)", () => {
   const e = (id, phase) => ({ id, phase: { [phase]: null } });
   const none = firstView([]);

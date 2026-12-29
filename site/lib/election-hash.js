@@ -121,6 +121,19 @@ export function manifestHash(m) {
     .out();
 }
 
+/// What a voter is shown of an election: its id, title, question and
+/// options, from the manifest when there is one. The manifest is what
+/// `manifestHash` covers, and the hash of it computed here is what the
+/// voter's signature binds a choice's number to. The election's view is
+/// another answer of the canister's, which nothing here checks: a page that
+/// drew the options from it would show whatever order the node answering
+/// that one query gave, and sign the manifest's. A draft has no manifest,
+/// and no ballot; its text is the view's.
+export function ballotText(view, manifest) {
+  const { id, title, question, options } = manifest ?? view;
+  return { id, title, question, options };
+}
+
 export const logGenesis = (manifestHex) => new W(D_GENESIS).hash(manifestHex).out();
 
 /// The entry hashes the credential (DER public key), the signed expiry, and
