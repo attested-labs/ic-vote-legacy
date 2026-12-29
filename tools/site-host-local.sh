@@ -42,7 +42,8 @@
 # config.js pins. The site host's module is one built here, not the recorded
 # build, which the page says too. What it does rehearse is the page at an origin of its own:
 # it runs there, keeps its key across loads, reads each canister's certified
-# state, finds the canister that served it to be this repo's site host, and
+# state, finds the canister that served it controlled by the git canister alone
+# (a site host it is not called here, its module being no recorded one), and
 # re-reads its own bytes from the host ("Served bundle matches the election's
 # pin"), all under the policy the host serves it with, which here also names
 # this replica (stage-site.mjs, --local-api). Open the URL it prints (in a
@@ -202,10 +203,16 @@ const id = servingHost(page, HOME, git);
 const rootKey = await prov.localRootKey(api);
 const r = await prov.siteHostState(api, id, { git, rootKey });
 const other = await prov.siteHostState(api, id, { git: "aaaaa-aa", rootKey });
-console.log([id, r.siteHost, r.repo, r.commit, r.stale, "other", other.siteHost].join(" "));
+const ok = (st, check) => st.checks.find((c) => c.id === check)?.ok ?? "unasked";
+console.log([id, r.siteHost, "H1", ok(r, "H1"), "H0", ok(r, "H0"), r.stale, "other", other.siteHost, "H1", ok(other, "H1")].join(" "));
 EOF
-expect "the page's own check finds it this repo's site host, at this commit, and no other git canister's" \
-  "$(node "$work/host.mjs" "file://$HERE/site" "$home/" "http://127.0.0.1:$port" "$G" 2>&1)" "^$SH true $repo $commit false other false\$"
+# The module here is one built here, which no record names (the record on
+# Sepolia is of mainnet's build, or cannot be read from this machine): the
+# git canister controls the host (H1), and the core stops at the module
+# (H0), as it would for anyone's canister handed to the git canister. What
+# the host says it serves is checked above, with curl.
+expect "the page's own check finds the git canister its only controller, the module not the recorded one, and no other git canister's" \
+  "$(node "$work/host.mjs" "file://$HERE/site" "$home/" "http://127.0.0.1:$port" "$G" 2>&1)" "^$SH false H1 true H0 false false other false H1 false\$"
 
 say "a _headers out of form"
 # What a typo in _headers would do at the real host: the commit is refused

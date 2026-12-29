@@ -182,7 +182,8 @@ function link(key, importedBy) {
   if (!existsSync(file)) fail(`${importedBy} imports ${key}, which is not in the bundle`);
   visiting.add(key);
   const source = readFileSync(file, "utf8");
-  if (/\bimport\s*\(|\bimport\.meta\b/.test(source)) {
+  // Asked of the code: a line that is all comment may name either.
+  if (/\bimport\s*\(|\bimport\.meta\b/.test(source.replace(/^[ \t]*\/\/.*$/gm, ""))) {
     fail(`${key} uses import() or import.meta, which the linker cannot pin`);
   }
 

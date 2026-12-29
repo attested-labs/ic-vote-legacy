@@ -114,18 +114,35 @@ export async function canisterState(icApi, canisterText, { rootKey, now, fetch: 
 
 /// Whether a canister is a site host of the git canister `git`, and which
 /// repo and commit it serves, as ic-git's core reads one: its certified state
-/// shows the git canister its only controller (check H1), and its own answer
-/// at /.well-known/ic-git-site, whose certificate the core checks itself,
-/// names the repo, the commit and that git canister (H2).
+/// shows the git canister its only controller (check H1), the module it
+/// shows is the one the registry's ic-git#site-host record names (H0), and
+/// its own answer at /.well-known/ic-git-site, whose certificate the core
+/// checks itself, names the repo, the commit and that git canister (H2).
+///
+/// H0 is what makes the other two mean anything, and a core before 1.5.0
+/// did not ask it: anyone may run a module of their own in a canister of
+/// their own, have it certify this repo's name and the git canister's id,
+/// and hand the canister to the git canister, and H1 and H2 then read as
+/// a site host's do. Only ic-git's module takes its content from the git
+/// canister alone. Between a git canister release and the record that
+/// follows it a genuine host fails H0, and is no site host here until the
+/// record is written.
+///
+/// `registry` is the contract the record is read from, its chain and the
+/// RPC endpoint asked, `{ address, rpc, chainId }` as config.js pins them:
+/// the ones every other record on this page comes from, and the ones the
+/// page's policy lets it reach. Without it the core reads the registry it
+/// pins itself.
 ///
 /// Resolves to the core's report: `{ siteHost, repo, commit, moduleHash,
 /// controllers, stale, checks }`. `controllers` is null when its state was
-/// not certified; `siteHost` is true only when both checks passed. `rootKey`
-/// is as in canisterState.
-export async function siteHostState(icApi, canisterText, { git, rootKey, now, fetch: fetchImpl } = {}) {
+/// not certified; `siteHost` is true only when all three checks passed.
+/// `rootKey` is as in canisterState.
+export async function siteHostState(icApi, canisterText, { git, registry, rootKey, now, fetch: fetchImpl } = {}) {
   // The core would fall back to the mainnet git canister it pins.
   if (!git) throw new Error("no git canister to read the site host against");
   const options = { icApi, git };
+  if (registry) Object.assign(options, { registry: registry.address, rpc: registry.rpc, chainId: registry.chainId });
   if (rootKey !== undefined) options.rootKey = rootKey;
   if (now !== undefined) options.now = now;
   if (fetchImpl !== undefined) options.fetch = fetchImpl;

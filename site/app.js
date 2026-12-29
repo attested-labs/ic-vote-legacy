@@ -265,7 +265,7 @@ async function verifyProvenance(seq = state.loadSeq) {
     pin ? canister(cfg.pollCanisterId) : null,
     pin ? canister(cfg.governor.id) : null,
     pin ? canister(cfg.siteGovernor.id) : null,
-    pin && host ? attempt(() => prov.siteHostState(cfg.host, host, { ...reads, git: cfg.siteCanisterId })) : null,
+    pin && host ? attempt(() => prov.siteHostState(cfg.host, host, { ...reads, git: cfg.siteCanisterId, registry: registry && { ...registry, chainId: Number(pin.registry_chain_id) } })) : null,
   ]);
 
   const verdict = computeVerdict({

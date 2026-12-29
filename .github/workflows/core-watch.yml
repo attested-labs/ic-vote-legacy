@@ -1,0 +1,60 @@
+# The watch on the vendored ic-git core (site/lib/ic-git-core.js). ci.yml
+# holds the copy to its own header (`--verify`), which says nothing of a
+# version ic-git listed after it: in 2026-12 the copy stayed at 1.2.0 for
+# five releases, one of them the fix to readSiteHost that ic-git's own
+# notes say a copy must not be without, and nothing here said so. So this
+# asks weekly, of ic-git's list as its main has it: is the copy the
+# newest core listed? While it is, the run is green. When it is not, the
+# run FAILS and the log carries what each later version changed, as
+# ic-git wrote it, and how to move the copy; digest-hold-watch does the
+# same: the failure is the news.
+#
+# GitHub emails a scheduled run's failure to whoever last changed the cron
+# line below, or last re-enabled the workflow: today that is the repository
+# owner. Whoever edits the schedule takes the email over.
+#
+# Like ci.yml it holds no secret and deploys nothing (THREAT_MODEL.md,
+# section 1). It changes no file; moving the copy is a pull request a
+# person writes. The list is read from GitHub, unauthenticated: one that
+# lied could only hide a release or announce one that is not there, and
+# the copy itself moves only from a checkout, by its hashes.
+#
+# Caveat: GitHub disables scheduled workflows on repositories with no commit
+# activity for 60 days. Re-enable it from the Actions tab if that happens.
+name: core-watch
+
+on:
+  schedule:
+    - cron: '41 7 * * 1'
+  workflow_dispatch:
+  # So a change to the check is run before it is merged, not a week after.
+  pull_request:
+    paths:
+      - tools/sync-ic-git-core.mjs
+      - site/lib/ic-git-core.js
+      - .github/workflows/core-watch.yml
+
+permissions:
+  contents: read
+
+jobs:
+  watch:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Is the vendored core the newest ic-git lists?
+        # pipefail, spelled out: a `run` step's default shell is `bash -e`
+        # without it, and the step would then take tee's exit status, so
+        # the one exit this workflow exists to report could never fail it.
+        run: |
+          set -o pipefail
+          curl -fsS --retry 3 -o "$RUNNER_TEMP/RELEASES" https://raw.githubusercontent.com/attested-labs/ic-git/main/core/RELEASES
+          node tools/sync-ic-git-core.mjs --latest "$RUNNER_TEMP/RELEASES" 2>&1 | tee "$RUNNER_TEMP/core.log"
+      - name: Summary
+        if: always()
+        run: |
+          { echo '## Core watch'; echo; echo '```'; cat "$RUNNER_TEMP/core.log" 2>/dev/null; echo '```'; } >> "$GITHUB_STEP_SUMMARY"

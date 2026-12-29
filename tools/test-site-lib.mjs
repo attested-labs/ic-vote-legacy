@@ -772,6 +772,9 @@ await group("reading a site host (provenance.js siteHostState)", async () => {
   });
   check("the canister the page came from is the one asked", asked.every((u) => u.includes(id)) && asked.length > 0, true);
   check("no certificate: not a site host, and no controllers to judge", [r.siteHost, r.controllers], [false, null]);
+  // The copy asks for the module's record (H0, core 1.5.0): one from before
+  // it took any module the git canister controlled for a site host.
+  check("the vendored core is one that holds a site host to its recorded module", /it runs the site host module the registry records/.test(readFileSync(new URL("../site/lib/ic-git-core.js", import.meta.url), "utf8")), true);
   let refused = null;
   try { await siteHostState("https://icp-api.io", id, {}); } catch (e) { refused = e.message; }
   check("no git canister named is refused, not defaulted", refused, "no git canister to read the site host against");
