@@ -10,6 +10,12 @@
 // deliberately CLI-only in V0 -- it is the operation that decides who may
 // vote, and it should not be reachable from a web page a voter can be phished
 // onto.
+//
+// The decoder duplicates `candid` in ic-git's core (ic-git-core.js, between
+// its "=== codec ===" lines), fieldHash its idlHash and leb its uleb. The
+// core's public object hands out none of the three, so these stay until it
+// does. The core's reader gives a record as its values in field-id order;
+// this one names the fields from POLL_NAMES, which is what the page reads.
 
 const PRIM = {
   "-1": "null",
@@ -87,7 +93,9 @@ function nameOf(hash) {
 
 // --- encoding -------------------------------------------------------------
 
-function leb(nBig) {
+/// Unsigned LEB128, as a list of bytes. The one writer of it here: the
+/// request id (agent.js) hashes a number in the same form.
+export function leb(nBig) {
   let n = BigInt(nBig);
   const out = [];
   do {

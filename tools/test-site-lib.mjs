@@ -191,6 +191,14 @@ group("request id (representation-independent hash)", () => {
   check("order-independent", toHex(a), toHex(b));
   const c = requestId({ request_type: "call", method_name: "casT", sender: ANONYMOUS });
   check("content-sensitive", toHex(a) !== toHex(c), true);
+  // The interface spec's own example, and a number: hashed as its unsigned
+  // LEB128 (624485 is e5 8e 26), which candid.js writes for both uses.
+  check("the interface spec's example request",
+    toHex(requestId({ request_type: "call", canister_id: fromHex("00000000000004d2"), method_name: "hello", arg: fromHex("4449444c00fd2a") })),
+    "8781291c347db32a9d8c10eb62b710fce5a93be676474c42babc74c51858f94b");
+  check("leb(624485)", toHex(new Uint8Array(candid.leb(624485))), "e58e26");
+  check("a number is hashed as its LEB128", toHex(requestId({ n: 624485n })),
+    toHex(sha256(concat(sha256(utf8("n")), sha256(fromHex("e58e26"))))));
 });
 
 await group("identity storage round-trip", async () => {
@@ -830,6 +838,15 @@ await group("the vendored core knows where an answer's bytes end (core 1.8.0)", 
   const [okAfter, after] = await c1(concat(whole, new Uint8Array([0])));
   check("bytes after the answer: not certified", okAfter, false);
   check("...and refused for that", /1 bytes follow the value/.test(after), true);
+  // The codecs here that the core also holds, held to the core's through
+  // the one thing it shows of them: the read_state request it writes, read
+  // back with this tree's CBOR and compared with this tree's principal.
+  let sent = null;
+  await canisterState("https://icp-api.io", id, { fetch: async (u, init) => { sent = init.body; return new Response("no", { status: 503 }); } });
+  const paths = cbor.decode(sent).get("content").get("paths");
+  check("the core's request reads back here, and names the canister as principal.js does",
+    paths.map((p) => p.map(toHex)),
+    ["module_hash", "controllers"].map((leaf) => [toHex(utf8("canister")), toHex(principalToBytes(id)), toHex(utf8(leaf))]));
   const [okShort, short] = await c1(whole.subarray(0, whole.length - 1));
   check("an answer cut short: not certified", okShort, false);
   check("...and refused for that", /truncated/.test(short), true);

@@ -26,22 +26,10 @@ const EXPIRY_NS = 4n * 60n * 1_000_000_000n;
 
 // --- representation-independent hashing (the request id) ------------------
 
-function leb128(nBig) {
-  let n = BigInt(nBig);
-  const out = [];
-  do {
-    let byte = Number(n & 0x7fn);
-    n >>= 7n;
-    if (n !== 0n) byte |= 0x80;
-    out.push(byte);
-  } while (n !== 0n);
-  return new Uint8Array(out);
-}
-
 function hashValue(value) {
   if (value instanceof Uint8Array) return sha256(value);
   if (typeof value === "string") return sha256(utf8(value));
-  if (typeof value === "bigint" || typeof value === "number") return sha256(leb128(value));
+  if (typeof value === "bigint" || typeof value === "number") return sha256(new Uint8Array(candid.leb(value)));
   if (Array.isArray(value)) return sha256(concat(...value.map(hashValue)));
   if (value instanceof Map) return hashMap(value);
   if (value && typeof value === "object") return hashMap(new Map(Object.entries(value)));

@@ -5,6 +5,13 @@
 // that is mistranscoded but still decodes would silently produce a roll hash
 // over the wrong members, and the roll hash is what the manifest commits to.
 // So decoding always verifies the checksum and throws otherwise.
+//
+// principalToBytes and principalToText duplicate principalBytes and
+// principalText in ic-git's core (ic-git-core.js, between its "=== codec ==="
+// lines), which the page already carries. The core's public object does not
+// hand them out (it returns verify, the certified readers, DEFAULTS and
+// VERSION), so this copy stays until it does. tools/test-site-lib.mjs holds
+// principalToBytes to the core's through the request the core writes.
 
 import { concat, sha224 } from "./sha256.js";
 

@@ -15,6 +15,13 @@
 // checks out but whose signature was never verified is exactly what a
 // malicious replica would produce, and nothing in this file may be described
 // as proving otherwise.
+//
+// hashTree and lookupPath duplicate treeHash and lookup in ic-git's core
+// (ic-git-core.js), which also holds what this file lacks: signedRoot and
+// delegatedKey, the signature and the delegation. The core's public object
+// hands out none of them. When it exports a reader that verifies a
+// certificate and looks a path up in it, the readers of this file move to
+// it and the tree code here goes.
 
 import { concat, equalBytes, sha256, utf8 } from "./sha256.js";
 import * as cbor from "./cbor.js";

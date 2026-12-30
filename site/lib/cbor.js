@@ -9,6 +9,12 @@
 // version of this file excluded them on the theory that the IC only emits
 // definite lengths, and every query failed. Encoding stays definite-length --
 // we only have to be understood, not to imitate.
+//
+// encode and decode duplicate cborEnc and cbor in ic-git's core
+// (ic-git-core.js, between its "=== codec ===" lines), which the core's
+// public object does not hand out; this copy stays until it does. They
+// differ in what they give back: this decoder returns a Map and every
+// integer as a BigInt, the core's a plain object and a number below 2^53.
 
 export function encode(value) {
   const chunks = [];
