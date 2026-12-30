@@ -4,8 +4,8 @@
 //! verifier. `tools/verify-election.mjs` is a second, deliberately separate
 //! implementation of exactly these functions; if the two ever disagree, the
 //! bulletin board is not verifiable and the election is void. The cross-check
-//! is a test (`tests/cross_impl.rs` feeds the same vectors to both), not a
-//! comment.
+//! is the live run (`tools/check.sh --live`: the verifier recomputes a real
+//! election and refuses each altered one); no test in CI feeds vectors to both.
 //!
 //! Two rules govern everything here, and breaking either one silently converts
 //! a verifiable log into a forgeable one:

@@ -39,9 +39,11 @@
         <summary>What this check does and does not prove</summary>
         <p>
           A passing check means the bytes running in this browser hash to a
-          bundle attested on-chain at a reviewed commit, served by a canister
-          whose module hash independent verifiers reproduced from source. That
-          closes <em>malicious server serves malicious client</em>.
+          bundle recorded on-chain at a reviewed commit, and that the
+          canisters behind it run the builds recorded there, each changed
+          only by a vote of its approvers: their module hashes and
+          controllers are read from certificates the IC signed. That closes
+          <em>malicious server serves malicious client</em>.
         </p>
         <p>
           It does <strong>not</strong> close a compromised browser or operating
