@@ -106,6 +106,26 @@ class Checks {
   }
 }
 
+/// Every election of the poll canister, a page of them at a time
+/// (list_elections_page): `ask(from, limit)` answers `{ elections, next }`,
+/// and `next` is where the following page starts, null after the last.
+/// All of them in one reply is a reply that grows with every election
+/// until the canister cannot send it. A canister that names a next page
+/// at or before the one it was asked for is not followed round.
+export async function allElections(ask, limit = 100) {
+  const all = [];
+  let from = 0n;
+  for (;;) {
+    const page = await ask(from, limit);
+    all.push(...page.elections);
+    if (page.next === null) return all;
+    if (BigInt(page.next) <= from) {
+      throw new Error("the poll canister's list of elections does not go forward");
+    }
+    from = BigInt(page.next);
+  }
+}
+
 /// What the page shows before any election is checked, given the poll
 /// canister's `elections` (list_elections): `{ select: id }`, the election
 /// to open at once (the one open, or the only one), or `{ verdict, summary }`

@@ -217,6 +217,14 @@ pub struct Approvals {
     pub reached: bool,
 }
 
+/// Some of the elections, in id order, and where the next page starts.
+#[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct ElectionPage {
+    pub elections: Vec<ElectionView>,
+    /// The id to ask from next. `None` once the last election is in hand.
+    pub next: Option<u64>,
+}
+
 /// Summary. Excludes the roll and the log, which have their own paginated
 /// endpoints because either can be large.
 #[derive(CandidType, Deserialize, Clone, Debug, PartialEq, Eq)]

@@ -136,6 +136,11 @@ pub struct Store {
 /// How many principals the creators' list holds.
 pub const MAX_CREATORS: usize = 256;
 
+/// The most bytes of views one page of elections carries (`Store::page`),
+/// but that a page carries one view whatever its size: half of what a
+/// reply may be.
+pub const LIST_BYTES: usize = 1 << 20;
+
 impl Election {
     fn roll_hash(&self) -> Hash {
         let slices: Vec<&[u8]> = self.roll.iter().map(|p| p.as_slice()).collect();
@@ -392,6 +397,30 @@ impl Store {
 
     pub fn election(&self, id: u64) -> Result<&Election, VoteError> {
         self.get(id)
+    }
+
+    /// The elections from id `from` on, in id order: at most `limit` of
+    /// them, and as many as fit in `LIST_BYTES` of reply, one at least.
+    /// `next` is the id to ask from for the rest.
+    ///
+    /// An election is kept for good and a view carries its text and its
+    /// trustees, so every view in one reply (`list_elections`) is a reply
+    /// that grows until the canister cannot send it, and the page that
+    /// begins by asking for it then shows nothing to any voter.
+    pub fn page(&self, from: u64, limit: u32) -> ElectionPage {
+        let start = self.elections.partition_point(|e| e.id < from);
+        let (mut elections, mut bytes) = (Vec::new(), 0usize);
+        for e in self.elections[start..].iter().take(limit as usize) {
+            let view = e.view();
+            // The size it is sent at: a view that does not encode has none.
+            bytes += candid::encode_one(&view).map_or(0, |b| b.len());
+            if !elections.is_empty() && bytes > LIST_BYTES {
+                return ElectionPage { elections, next: Some(e.id) };
+            }
+            elections.push(view);
+        }
+        let next = self.elections.get(start + elections.len()).map(|e| e.id);
+        ElectionPage { elections, next }
     }
 
     /// Root of the tree whose leaves are the elections in id order. This is
@@ -1214,6 +1243,43 @@ mod tests {
             let msg = hashing::ballot_sig_message(SELF_ID, &manifest, b.choice, b.sig_expires_at);
             assert!(crate::credential::verify(&b.pubkey_der, &msg, &b.sig).is_ok());
         }
+    }
+
+    #[test]
+    fn elections_are_listed_a_page_at_a_time() {
+        let mut s = Store::default();
+        let ids: Vec<u64> = (0..7).map(|_| s.create(p(1), 100, spec()).unwrap()).collect();
+        let all: Vec<ElectionView> = s.elections.iter().map(|e| e.view()).collect();
+
+        // By count: each page says where the next starts, the last says
+        // there is none, and together they are every election once.
+        let (mut seen, mut from, mut pages) = (Vec::new(), 0, 0);
+        loop {
+            let page = s.page(from, 3);
+            assert!(page.elections.len() <= 3);
+            seen.extend(page.elections);
+            pages += 1;
+            match page.next {
+                Some(next) => from = next,
+                None => break,
+            }
+        }
+        assert_eq!((seen, pages), (all.clone(), 3));
+        assert_eq!(s.page(ids[6] + 1, 3), ElectionPage { elections: Vec::new(), next: None });
+        assert_eq!(s.page(0, 0).elections.len(), 0);
+        assert_eq!(s.page(0, 7).next, None);
+
+        // By size: views past the reply's budget are left for the next
+        // page, and a page carries one view at least, whatever its size.
+        let big = "x".repeat(LIST_BYTES / 3);
+        for e in s.elections.iter_mut() {
+            e.question = big.clone();
+        }
+        let page = s.page(0, 7);
+        assert_eq!((page.elections.len(), page.next), (2, Some(ids[2])));
+        s.elections[2].question = "x".repeat(LIST_BYTES * 2);
+        let page = s.page(ids[2], 7);
+        assert_eq!((page.elections.len(), page.next), (1, Some(ids[3])));
     }
 
     #[test]

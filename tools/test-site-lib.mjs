@@ -38,7 +38,7 @@ import { Agent, Ed25519Identity, requestId } from "../site/lib/agent.js";
 import { certifiedData, parseCertificate, hashTree } from "../site/lib/certificate.js";
 import * as eh from "../site/lib/election-hash.js";
 import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL, servingHost, siteHostOf } from "../site/config.js";
-import { computeVerdict, firstView, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
+import { allElections, computeVerdict, firstView, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
 import { canisterState, localRootKey, siteHostState } from "../site/lib/provenance.js";
 import { Verifier } from "../site/lib/ic-git-core.js";
 
@@ -325,6 +325,30 @@ group("what the page shows first (verifier.js firstView)", () => {
     const v = firstView(list);
     check(`${what}: a choice asked for, YELLOW and no ballot`, [String(v.select), v.verdict?.verdict, v.verdict?.ballot, v.summary.startsWith("Pick an election.")], ["undefined", YELLOW, "blocked", true]);
   }
+});
+
+await group("the elections are read a page at a time (verifier.js allElections)", async () => {
+  // A canister of ids 1..7 that answers three to a page.
+  const ids = [1n, 2n, 3n, 4n, 5n, 6n, 7n];
+  const asked = [];
+  const canister = async (from, limit) => {
+    asked.push([from, limit]);
+    const rest = ids.filter((id) => id >= from);
+    const elections = rest.slice(0, 3).map((id) => ({ id }));
+    return { elections, next: rest.length > 3 ? rest[3] : null };
+  };
+  const all = await allElections(canister, 50);
+  check("every election once, in order", all.map((e) => String(e.id)), ids.map(String));
+  check("asked from where each page said the next starts", asked.map(([from, limit]) => `${from}/${limit}`), ["0/50", "4/50", "7/50"]);
+  check("none: an empty list", await allElections(async () => ({ elections: [], next: null })), []);
+  // A canister that names a next page it has already given is not
+  // followed round and round.
+  const thrown = async (fn) => { try { await fn(); return null; } catch (e) { return e.message; } };
+  const round = await thrown(() => allElections(async () => ({ elections: [{ id: 1n }], next: 0n })));
+  check("a list that does not go forward is refused", /does not go forward/.test(round ?? ""), true);
+  // And the page asks for them no other way.
+  const app = readFileSync(new URL("../site/app.js", import.meta.url), "utf8");
+  check("app.js lists elections by the page", [/query\("list_elections"\)/.test(app), /list_elections_page/.test(app)], [false, true]);
 });
 
 group("verdict rules", () => {
@@ -1127,8 +1151,13 @@ async function live(canisterId, host) {
 
   const agent = new Agent({ host, canisterId });
 
-  const elections = await agent.query("list_elections");
-  check("list_elections returns at least one election", elections.length > 0, true);
+  const elections = await allElections((from, limit) =>
+    agent.query("list_elections_page", [["nat64", from], ["nat32", limit]]));
+  check("list_elections_page returns at least one election", elections.length > 0, true);
+  const whole = await agent.query("list_elections");
+  check("...the ones list_elections returns", elections.map((e) => String(e.id)), whole.map((e) => String(e.id)));
+  const one = await agent.query("list_elections_page", [["nat64", 0n], ["nat32", 1]]);
+  check("a page of one names the next, or none", [one.elections.length, one.next === null], [1, elections.length === 1]);
 
   const id = elections[0].id;
   const manifest = unwrap(await agent.query("get_manifest", [["nat64", id]]));
@@ -1158,7 +1187,8 @@ async function live(canisterId, host) {
   const stages = unwrap(await agent.query("get_approvals", [["nat64", id]]));
   scan(manifest, "manifest");
   scan(head, "certified_head");
-  scan(elections, "list_elections");
+  scan(elections, "list_elections_page");
+  scan(one, "list_elections_page (a page)");
   scan(stages, "get_approvals");
   check("every decoded field has a registered name", unnamed, []);
 

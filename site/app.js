@@ -11,7 +11,7 @@ import { Agent, Ed25519Identity } from "./lib/agent.js";
 import { toHex, fromHex } from "./lib/sha256.js";
 import * as prov from "./lib/provenance.js";
 import * as eh from "./lib/election-hash.js";
-import { computeVerdict, firstView, GREEN, YELLOW, RED } from "./lib/verifier.js";
+import { allElections, computeVerdict, firstView, GREEN, YELLOW, RED } from "./lib/verifier.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => {
@@ -66,7 +66,8 @@ async function boot() {
   state.identity = await loadOrCreateIdentity();
 
   try {
-    state.elections = await state.agent.query("list_elections");
+    state.elections = await allElections((from, limit) =>
+      state.agent.query("list_elections_page", [["nat64", from], ["nat32", limit]]));
   } catch (e) {
     renderVerdict({ verdict: RED, checks: [], warnings: [], ballot: "blocked" },
       `Could not reach the poll canister: ${e.message}`);

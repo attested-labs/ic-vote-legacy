@@ -60,6 +60,12 @@ type CertifiedHead = record {
   // 64-hex. Zero hash while the election is a draft.
   manifest_hash : text;
 };
+// Some of the elections, in id order, and where the next page starts.
+type ElectionPage = record {
+  // The id to ask from next. `None` once the last election is in hand.
+  next : opt nat64;
+  elections : vec ElectionView;
+};
 // Summary. Excludes the roll and the log, which have their own paginated
 // endpoints because either can be large.
 type ElectionView = record {
@@ -324,7 +330,14 @@ service : () -> {
   get_tally : (nat64) -> (Result_10) query;
   // Who may create an election, besides the canister's controllers.
   list_creators : () -> (vec principal) query;
+  // Every election in one reply, which a canister of many cannot send.
+  // Kept for the clients that call it; `list_elections_page` is the one to
+  // use.
   list_elections : () -> (vec ElectionView) query;
+  // The elections from id `from` on, in id order: at most `limit`, and
+  // fewer when their views would not fit one reply. `next` is the id to
+  // ask from for the rest, absent once the last is in hand.
+  list_elections_page : (nat64, nat32) -> (ElectionPage) query;
   // Refused with `NotApproved` until `threshold` trustees have approved the
   // manifest hash the draft would freeze.
   open_election : (nat64) -> (Result_4);

@@ -223,9 +223,20 @@ fn get_election(election_id: u64) -> Result<ElectionView, VoteError> {
     STORE.with(|s| s.borrow().election(election_id).map(|e| e.view()))
 }
 
+/// Every election in one reply, which a canister of many cannot send.
+/// Kept for the clients that call it; `list_elections_page` is the one to
+/// use.
 #[ic_cdk::query]
 fn list_elections() -> Vec<ElectionView> {
     STORE.with(|s| s.borrow().elections.iter().map(|e| e.view()).collect())
+}
+
+/// The elections from id `from` on, in id order: at most `limit`, and
+/// fewer when their views would not fit one reply. `next` is the id to
+/// ask from for the rest, absent once the last is in hand.
+#[ic_cdk::query]
+fn list_elections_page(from: u64, limit: u32) -> ElectionPage {
+    STORE.with(|s| s.borrow().page(from, limit))
 }
 
 /// The exact preimage of `manifest_hash`. Returned so a client can recompute
