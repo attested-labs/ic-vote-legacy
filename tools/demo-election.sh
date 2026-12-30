@@ -10,6 +10,10 @@
 #
 #   dfx start --background --clean && dfx deploy poll && tools/demo-election.sh
 #
+# The administrator creates the election, so it must be a controller of the
+# poll canister or on its creators' list (`add_creator`, which the deployer
+# calls): tools/check.sh lists it before running this.
+#
 # Every call passes `--identity` explicitly rather than calling
 # `dfx identity use`, so this script never changes which identity the user has
 # selected. The demo identities are namespaced and created with plaintext
