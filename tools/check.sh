@@ -144,6 +144,23 @@ audit_controllers poll
 audit_controllers site
 echo "  ok    every controller accounted for"
 
+say "who may create an election"
+# The administrator is not a controller, on purpose (above), so it creates
+# elections only once a controller lists it. Before that it is refused, as
+# anyone is.
+admin_principal="$(dfx identity get-principal --identity "$ADMIN_IDENTITY" </dev/null)"
+probe='(record { title = "probe"; question = "may this identity create?"; options = vec { "yes"; "no" } })'
+refused="$(dfx canister call --identity "$ADMIN_IDENTITY" poll create_election "$probe" 2>&1 </dev/null || true)"
+case "$refused" in
+  *NotCreator*) echo "  ok    an identity not listed is refused" ;;
+  *) echo "FAILED: an identity that is no creator was not refused: $refused"; exit 1 ;;
+esac
+listed="$(dfx canister call --identity "$DEPLOY_IDENTITY" poll add_creator "(principal \"$admin_principal\")" 2>&1 </dev/null)"
+case "$listed" in
+  *Ok*) echo "  ok    the controller listed $admin_principal" ;;
+  *) echo "FAILED: add_creator: $listed"; exit 1 ;;
+esac
+
 say "end-to-end election"
 ADMIN_IDENTITY="$ADMIN_IDENTITY" tools/demo-election.sh
 

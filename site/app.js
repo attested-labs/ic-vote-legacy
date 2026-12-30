@@ -265,7 +265,7 @@ async function verifyProvenance(seq = state.loadSeq) {
     pin ? canister(cfg.pollCanisterId) : null,
     pin ? canister(cfg.governor.id) : null,
     pin ? canister(cfg.siteGovernor.id) : null,
-    pin && host ? attempt(() => prov.siteHostState(cfg.host, host, { ...reads, git: cfg.siteCanisterId })) : null,
+    pin && host ? attempt(() => prov.siteHostState(cfg.host, host, { ...reads, git: cfg.siteCanisterId, registry: registry && { ...registry, chainId: Number(pin.registry_chain_id) } })) : null,
   ]);
 
   const verdict = computeVerdict({
@@ -380,8 +380,10 @@ const phaseName = (phase) => Object.keys(phase)[0];
 function renderElection() {
   const { view, manifest, head } = state.current;
   $("election").classList.remove("hidden");
-  $("election-title").textContent = view.title;
-  $("election-question").textContent = view.question;
+  // The manifest's text, which the hash covers (election-hash.js, ballotText).
+  const shown = eh.ballotText(view, manifest);
+  $("election-title").textContent = shown.title;
+  $("election-question").textContent = shown.question;
 
   const facts = [
     ["Phase", phaseName(view.phase)],
@@ -471,7 +473,10 @@ function renderBallot() {
     (v.ballot === "allowed" || (v.ballot === "requires-acknowledgement" && state.acknowledged));
 
   const fieldset = el("fieldset", { disabled: !votable });
-  view.options.forEach((option, i) => {
+  // The options in the manifest's order: the choice is signed as a number
+  // against the manifest's hash, so the text beside each number must be the
+  // manifest's (election-hash.js, ballotText).
+  eh.ballotText(view, manifest).options.forEach((option, i) => {
     fieldset.append(
       el("label", {}, [
         el("input", { type: "radio", name: "choice", value: String(i) }),
@@ -520,8 +525,9 @@ async function onCast(event) {
       canisterId: state.config.pollCanisterId,
       identity: transport,
     });
+    const shown = eh.ballotText(state.current.view, state.current.manifest);
     const { value } = await submitting.call("cast", [
-      ["nat64", state.current.view.id],
+      ["nat64", shown.id],
       ["nat32", choice],
       ["blob", state.identity.der],
       ["blob", sig],
@@ -532,11 +538,11 @@ async function onCast(event) {
     $("receipt-body").textContent = [
       `election   ${receipt.election_id}`,
       `voter      ${receipt.voter}`,
-      `choice     ${state.current.view.options[receipt.choice]} (#${receipt.choice})`,
+      `choice     ${shown.options[receipt.choice]} (#${receipt.choice})`,
       `sequence   ${receipt.seq}`,
       `entry hash ${receipt.entry_hash}`,
     ].join("\n");
-    await selectElection(state.current.view.id);
+    await selectElection(shown.id);
   } catch (e) {
     button.textContent = "Cast ballot";
     button.disabled = false;

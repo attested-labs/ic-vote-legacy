@@ -350,6 +350,11 @@ pub struct CertifiedHead {
 pub enum VoteError {
     NotFound,
     NotAdmin,
+    /// The caller is neither a controller of the canister nor on its
+    /// creators' list, and so may not create an election or add a creator.
+    NotCreator,
+    /// Only a controller takes another principal off the creators' list.
+    NotController,
     /// The caller is not in the election's trustee list.
     NotTrustee,
     /// The stage's subject has fewer trustee approvals than the manifest

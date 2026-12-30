@@ -29,7 +29,7 @@ mod state;
 mod types;
 
 use candid::Principal;
-use ic_cdk::api::{canister_self, certified_data_set, data_certificate, msg_caller, time};
+use ic_cdk::api::{canister_self, certified_data_set, data_certificate, is_controller, msg_caller, time};
 use std::cell::RefCell;
 
 use state::Store;
@@ -60,10 +60,36 @@ fn with_mut<T>(f: impl FnOnce(&mut Store) -> Result<T, VoteError>) -> Result<T, 
 
 // --- administration -------------------------------------------------------
 
+/// Create a draft election, administered by the caller: a controller of
+/// this canister, or a principal on its creators' list (`list_creators`).
 #[ic_cdk::update]
 fn create_election(spec: NewElection) -> Result<u64, VoteError> {
     let (caller, now) = (msg_caller(), time());
-    with_mut(|s| s.create(caller, now, spec))
+    let controller = is_controller(&caller);
+    with_mut(|s| s.create_by(caller, controller, now, spec))
+}
+
+/// Let `who` create elections. A controller may, and so may a creator.
+#[ic_cdk::update]
+fn add_creator(who: Principal) -> Result<(), VoteError> {
+    let caller = msg_caller();
+    let controller = is_controller(&caller);
+    with_mut(|s| s.add_creator(caller, controller, who))
+}
+
+/// Take `who` off the creators' list: a controller anyone, a creator
+/// themselves. The elections `who` created stay theirs.
+#[ic_cdk::update]
+fn remove_creator(who: Principal) -> Result<(), VoteError> {
+    let caller = msg_caller();
+    let controller = is_controller(&caller);
+    with_mut(|s| s.remove_creator(caller, controller, who))
+}
+
+/// Who may create an election, besides the canister's controllers.
+#[ic_cdk::query]
+fn list_creators() -> Vec<Principal> {
+    STORE.with(|s| s.borrow().creators())
 }
 
 /// Replace the eligibility roll. Draft only. Returns the deduplicated size.
@@ -277,7 +303,14 @@ fn whoami() -> Principal {
 
 #[ic_cdk::init]
 fn init() {
-    STORE.with(|s| recertify(&s.borrow()));
+    STORE.with(|s| {
+        // A new canister has a creators' list, an empty one: only a state
+        // from before the list is given its administrators at an upgrade
+        // (`Store::seed_creators`), and a controller who created elections
+        // here does not become a creator by one.
+        s.borrow_mut().creators = Some(Vec::new());
+        recertify(&s.borrow());
+    });
 }
 
 /// Stable-state format version, bumped on every incompatible change to
@@ -307,7 +340,10 @@ const STATE_FORMAT: u32 = 3;
 #[ic_cdk::pre_upgrade]
 fn pre_upgrade() {
     STORE.with(|s| {
-        ic_cdk::storage::stable_save((STATE_FORMAT, s.borrow().clone()))
+        // Borrowed, not cloned: a store near the heap's limit has no room
+        // for a second copy of itself, and an upgrade that cannot save
+        // cannot happen.
+        ic_cdk::storage::stable_save((STATE_FORMAT, &*s.borrow()))
             .expect("failed to write state to stable memory");
     });
 }
@@ -328,6 +364,10 @@ fn post_upgrade() {
         "stable state format is v{version}, this module reads v{STATE_FORMAT}; \
          refusing to guess at a migration (see STATE_FORMAT for why none exists)"
     );
+    let mut store = store;
+    // A state from before the creators' list: its elections' administrators
+    // are its creators (`Store::seed_creators`).
+    store.seed_creators();
     STORE.with(|s| {
         *s.borrow_mut() = store;
         // Certified data does not survive an upgrade, so republishing it here

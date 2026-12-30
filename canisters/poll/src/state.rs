@@ -127,7 +127,14 @@ pub struct Store {
     /// In ascending `id` order, which is also insertion order. The Merkle tree
     /// over elections depends on this ordering being canonical.
     pub elections: Vec<Election>,
+    /// Who may create an election, besides the canister's controllers
+    /// (`create_by`). Sorted. Optional so a state written before the list
+    /// existed decodes: `None` there, and `seed_creators` fills it.
+    pub creators: Option<Vec<Principal>>,
 }
+
+/// How many principals the creators' list holds.
+pub const MAX_CREATORS: usize = 256;
 
 impl Election {
     fn roll_hash(&self) -> Hash {
@@ -404,6 +411,88 @@ impl Store {
         Ok(hashing::merkle_witness(&leaves, idx))
     }
 
+    /// May `who` create an election? A controller of the canister, or a
+    /// principal on the creators' list.
+    pub fn may_create(&self, who: &Principal, controller: bool) -> bool {
+        controller || self.creators.as_ref().is_some_and(|c| c.binary_search(who).is_ok())
+    }
+
+    /// The creators' list, sorted.
+    pub fn creators(&self) -> Vec<Principal> {
+        self.creators.clone().unwrap_or_default()
+    }
+
+    /// `create`, for a caller who may. Until 2026-12 any signed-in
+    /// principal could: an election is kept for good, each one is hashed
+    /// again on every change to any, and a stranger could fill the heap
+    /// with drafts until the canister could neither answer nor upgrade.
+    pub fn create_by(
+        &mut self,
+        caller: Principal,
+        controller: bool,
+        now: u64,
+        spec: NewElection,
+    ) -> Result<u64, VoteError> {
+        reject_anonymous(caller)?;
+        if !self.may_create(&caller, controller) {
+            return Err(VoteError::NotCreator);
+        }
+        self.create(caller, now, spec)
+    }
+
+    /// Put `who` on the creators' list. A controller may, and so may a
+    /// creator: a canister whose only controller is another canister (one
+    /// deployed by a governed ic-git repo) has no controller that can make
+    /// this call, and its list would otherwise never grow.
+    pub fn add_creator(&mut self, caller: Principal, controller: bool, who: Principal) -> Result<(), VoteError> {
+        reject_anonymous(caller)?;
+        if !self.may_create(&caller, controller) {
+            return Err(VoteError::NotCreator);
+        }
+        if who == Principal::anonymous() {
+            return Err(VoteError::InvalidInput("the anonymous principal cannot create an election".into()));
+        }
+        let list = self.creators.get_or_insert_with(Vec::new);
+        if let Err(at) = list.binary_search(&who) {
+            if list.len() >= MAX_CREATORS {
+                return Err(VoteError::InvalidInput(format!("the creators' list holds at most {MAX_CREATORS}")));
+            }
+            list.insert(at, who);
+        }
+        Ok(())
+    }
+
+    /// Take `who` off the creators' list: a controller may take anyone
+    /// off, a creator only themselves, so one creator cannot shut the
+    /// others out. The elections `who` created stay theirs to administer.
+    pub fn remove_creator(&mut self, caller: Principal, controller: bool, who: Principal) -> Result<(), VoteError> {
+        reject_anonymous(caller)?;
+        if !controller && caller != who {
+            return Err(VoteError::NotController);
+        }
+        let list = self.creators.get_or_insert_with(Vec::new);
+        if let Ok(at) = list.binary_search(&who) {
+            list.remove(at);
+        }
+        Ok(())
+    }
+
+    /// A state written before the creators' list existed gets one: the
+    /// administrators of its elections, who could create then and can
+    /// still. Does nothing to a state that has a list, an empty one
+    /// included.
+    pub fn seed_creators(&mut self) {
+        if self.creators.is_none() {
+            let mut admins: Vec<Principal> = self.elections.iter().map(|e| e.admin).collect();
+            admins.sort();
+            admins.dedup();
+            admins.truncate(MAX_CREATORS);
+            self.creators = Some(admins);
+        }
+    }
+
+    /// Create a draft election administered by `caller`. Whether `caller`
+    /// may is `create_by`'s to ask.
     pub fn create(
         &mut self,
         caller: Principal,
@@ -1226,6 +1315,71 @@ mod tests {
     /// `drafted_with_trustees`, with p(20) approving, p(21) rejecting and
     /// p(22) approving the opening; opened; one ballot cast; then p(20)
     /// approving and p(21) rejecting the close.
+    /// Only a controller or a listed creator creates an election; a
+    /// creator may add another and take themselves off, a controller may
+    /// take anyone off.
+    #[test]
+    fn only_a_creator_or_a_controller_creates_an_election() {
+        let mut s = Store::default();
+        let spec = || NewElection { title: "t".into(), question: "q".into(), options: vec!["a".into(), "b".into()] };
+        assert_eq!(s.create_by(p(1), false, 0, spec()), Err(VoteError::NotCreator));
+        assert_eq!(s.create_by(Principal::anonymous(), true, 0, spec()), Err(VoteError::AnonymousCaller));
+        assert!(s.elections.is_empty());
+        assert!(s.create_by(p(9), true, 0, spec()).is_ok(), "a controller");
+
+        assert_eq!(s.add_creator(p(1), false, p(1)), Err(VoteError::NotCreator), "nobody lists themselves");
+        assert_eq!(s.add_creator(p(9), true, Principal::anonymous()).is_err(), true);
+        s.add_creator(p(9), true, p(2)).unwrap();
+        s.add_creator(p(9), true, p(2)).unwrap();
+        s.add_creator(p(2), false, p(1)).unwrap();
+        assert_eq!(s.creators(), vec![p(1), p(2)], "sorted, each once");
+        assert!(s.create_by(p(1), false, 0, spec()).is_ok());
+
+        assert_eq!(s.remove_creator(p(1), false, p(2)), Err(VoteError::NotController));
+        s.remove_creator(p(1), false, p(1)).unwrap();
+        assert_eq!(s.create_by(p(1), false, 0, spec()), Err(VoteError::NotCreator));
+        s.remove_creator(p(9), true, p(2)).unwrap();
+        assert!(s.creators().is_empty());
+        assert_eq!(s.elections.len(), 2);
+
+        for n in 0..MAX_CREATORS {
+            s.add_creator(p(9), true, Principal::from_slice(&[7, (n >> 8) as u8, n as u8])).unwrap();
+        }
+        assert!(matches!(s.add_creator(p(9), true, p(3)), Err(VoteError::InvalidInput(_))));
+    }
+
+    /// A state from before the list: its elections' administrators are
+    /// its creators, once. A list emptied since stays empty.
+    #[test]
+    fn a_state_without_a_creators_list_is_given_its_administrators() {
+        let hex: String = include_str!("fixtures/state_v3_multisig_0_1.hex").split_whitespace().collect();
+        let (_, mut s): (u32, Store) = candid::decode_args(&hex::decode(hex).unwrap()).unwrap();
+        assert_eq!(s.creators, None);
+        let admin = s.elections[0].admin;
+        assert!(!s.may_create(&admin, false));
+        s.seed_creators();
+        assert!(s.may_create(&admin, false));
+        assert!(s.creators().windows(2).all(|w| w[0] < w[1]));
+        s.remove_creator(admin, false, admin).unwrap();
+        let left = s.creators();
+        s.seed_creators();
+        assert_eq!(s.creators(), left, "seeded once");
+
+        // What this module writes, the module before it reads (a
+        // rollback): the list is one more field, which a decoder of the
+        // store as it was skips.
+        #[derive(CandidType, Deserialize)]
+        struct Before {
+            next_id: u64,
+            elections: Vec<Election>,
+        }
+        let bytes = candid::encode_args((3u32, &s)).unwrap();
+        let (v, before): (u32, Before) = candid::decode_args(&bytes).unwrap();
+        assert_eq!((v, before.next_id, before.elections.len()), (3, s.next_id, s.elections.len()));
+        let (_, back): (u32, Store) = candid::decode_args(&bytes).unwrap();
+        assert_eq!(back.creators, s.creators);
+    }
+
     #[test]
     fn state_written_on_ic_multisig_0_1_restores() {
         let hex: String = include_str!("fixtures/state_v3_multisig_0_1.hex")

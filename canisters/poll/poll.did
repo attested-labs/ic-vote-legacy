@@ -173,17 +173,17 @@ type Receipt = record {
   election_id : nat64;
   choice : nat32;
 };
-type Result = variant { Ok : Approvals; Err : VoteError };
-type Result_1 = variant { Ok : Receipt; Err : VoteError };
-type Result_10 = variant { Ok; Err : VoteError };
-type Result_2 = variant { Ok : CertifiedHead; Err : VoteError };
-type Result_3 = variant { Ok : ElectionView; Err : VoteError };
-type Result_4 = variant { Ok : nat64; Err : VoteError };
-type Result_5 = variant { Ok : vec Approvals; Err : VoteError };
-type Result_6 = variant { Ok : vec BallotView; Err : VoteError };
-type Result_7 = variant { Ok : Manifest; Err : VoteError };
-type Result_8 = variant { Ok : vec principal; Err : VoteError };
-type Result_9 = variant { Ok : Tally; Err : VoteError };
+type Result = variant { Ok; Err : VoteError };
+type Result_1 = variant { Ok : Approvals; Err : VoteError };
+type Result_10 = variant { Ok : Tally; Err : VoteError };
+type Result_2 = variant { Ok : Receipt; Err : VoteError };
+type Result_3 = variant { Ok : CertifiedHead; Err : VoteError };
+type Result_4 = variant { Ok : ElectionView; Err : VoteError };
+type Result_5 = variant { Ok : nat64; Err : VoteError };
+type Result_6 = variant { Ok : vec Approvals; Err : VoteError };
+type Result_7 = variant { Ok : vec BallotView; Err : VoteError };
+type Result_8 = variant { Ok : Manifest; Err : VoteError };
+type Result_9 = variant { Ok : vec principal; Err : VoteError };
 // Which lifecycle step a trustee is approving.
 // 
 // Each stage names a subject -- a hash the canister already computes and
@@ -214,6 +214,8 @@ type TrusteeBallot = record { at : nat64; trustee : principal; approve : bool };
 type VoteError = variant {
   AlreadyVoted;
   InvalidChoice;
+  // Only a controller takes another principal off the creators' list.
+  NotController;
   InvalidInput : text;
   NoPin;
   InvalidSignature;
@@ -230,6 +232,9 @@ type VoteError = variant {
   NotApproved : record { required : nat32; approvals : nat32 };
   EmptyRoll;
   NotEligible;
+  // The caller is neither a controller of the canister nor on its
+  // creators' list, and so may not create an election or add a creator.
+  NotCreator;
   // The caller is not in the election's trustee list.
   NotTrustee;
   AnonymousCaller;
@@ -240,6 +245,8 @@ type WitnessStep = record {
   sibling_is_right : bool;
 };
 service : () -> {
+  // Let `who` create elections. A controller may, and so may a creator.
+  add_creator : (principal) -> (Result);
   // A trustee's decision on a stage: approve (or reject) the manifest hash
   // (`Open`) or the tally hash (`Close`) as it stands right now.
   // 
@@ -257,7 +264,7 @@ service : () -> {
   // 
   // A later call by the same trustee replaces their earlier ballot. Returns
   // the stage's approvals after recording.
-  approve : (nat64, Stage, bool) -> (Result);
+  approve : (nat64, Stage, bool) -> (Result_1);
   // Cast one ballot, credentialed by an in-ballot signature rather than by the
   // message envelope.
   // 
@@ -276,7 +283,7 @@ service : () -> {
   // refused, and it may not lie more than `state::MAX_SIG_TTL_NS` ahead of
   // subnet time. This is the freshness bound the ingress envelope used to
   // provide, relocated into the ballot itself.
-  cast : (nat64, nat32, blob, blob, nat64) -> (Result_1);
+  cast : (nat64, nat32, blob, blob, nat64) -> (Result_2);
   // The log head, its Merkle witness, and the IC state certificate.
   // 
   // This is the one read that does not require trusting the replying replica:
@@ -287,38 +294,45 @@ service : () -> {
   // only populated in query context. A client that gets `None` has an
   // unverified head and must say so; treating it as verified is the false-GREEN
   // failure ic-git's attestation doctrine forbids.
-  certified_head : (nat64) -> (Result_2) query;
+  certified_head : (nat64) -> (Result_3) query;
   // Refused with `NotApproved` until `threshold` trustees have approved the
   // tally hash as it stands. A ballot landing after their approval moves the
   // hash and voids the approvals, so a closed election's count is one its
   // trustees actually saw.
-  close_election : (nat64) -> (Result_3);
-  create_election : (NewElection) -> (Result_4);
+  close_election : (nat64) -> (Result_4);
+  // Create a draft election, administered by the caller: a controller of
+  // this canister, or a principal on its creators' list (`list_creators`).
+  create_election : (NewElection) -> (Result_5);
   // The trustee ballots on each stage's current subject, and whether the
   // threshold is met. Public, like the ballot log: a trustee's attestation of
   // the count is only worth something if the count's readers can see it.
   // A stage whose subject does not exist yet (`Close` before the manifest is
   // frozen; both before the draft has a roll and a pin) is simply absent.
-  get_approvals : (nat64) -> (Result_5) query;
-  get_election : (nat64) -> (Result_3) query;
-  get_log : (nat64, nat64, nat64) -> (Result_6) query;
+  get_approvals : (nat64) -> (Result_6) query;
+  get_election : (nat64) -> (Result_4) query;
+  get_log : (nat64, nat64, nat64) -> (Result_7) query;
   // The exact preimage of `manifest_hash`. Returned so a client can recompute
   // the hash instead of accepting the canister's word for it. Available as
   // soon as a draft has a roll and a pin, so trustees can read what they are
   // asked to approve; `EmptyRoll` or `NoPin` before that.
-  get_manifest : (nat64) -> (Result_7) query;
-  get_roll : (nat64, nat64, nat64) -> (Result_8) query;
+  get_manifest : (nat64) -> (Result_8) query;
+  get_roll : (nat64, nat64, nat64) -> (Result_9) query;
   // Convenience only. The tally that matters is the one a verifier recomputes
   // from `get_log` (see `tools/verify-election.mjs`); this endpoint exists so a
   // UI can render a number, and a client that displays it without recomputing
   // it is trusting exactly the party E2E-V exists to distrust.
-  get_tally : (nat64) -> (Result_9) query;
+  get_tally : (nat64) -> (Result_10) query;
+  // Who may create an election, besides the canister's controllers.
+  list_creators : () -> (vec principal) query;
   list_elections : () -> (vec ElectionView) query;
   // Refused with `NotApproved` until `threshold` trustees have approved the
   // manifest hash the draft would freeze.
-  open_election : (nat64) -> (Result_3);
+  open_election : (nat64) -> (Result_4);
   // Pin the frontend release voters must be running. Draft only.
-  pin_release : (nat64, Pin) -> (Result_10);
+  pin_release : (nat64, Pin) -> (Result);
+  // Take `who` off the creators' list: a controller anyone, a creator
+  // themselves. The elections `who` created stay theirs.
+  remove_creator : (principal) -> (Result);
   // Replace the eligibility roll. Draft only. Returns the deduplicated size.
   // 
   // This is the T4 trust boundary in THREAT_MODEL.md: whoever calls this
@@ -326,10 +340,10 @@ service : () -> {
   // The roll is published (`get_roll`) and committed to by the manifest hash
   // precisely so the organization's members can audit the list they were
   // enrolled in.
-  set_roll : (nat64, vec principal) -> (Result_4);
+  set_roll : (nat64, vec principal) -> (Result_5);
   // Name the trustees and how many must approve each stage. Draft only.
   // Returns the deduplicated size. Threshold zero (the default for every
   // election) keeps the administrator-only behaviour.
-  set_trustees : (nat64, vec principal, nat32) -> (Result_4);
+  set_trustees : (nat64, vec principal, nat32) -> (Result_5);
   whoami : () -> (principal) query;
 }

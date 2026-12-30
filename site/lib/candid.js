@@ -57,7 +57,7 @@ export function fieldHash(name) {
 export const POLL_NAMES = [
   "Ok", "Err",
   "Draft", "Open", "Closed",
-  "NotFound", "NotAdmin", "NotTrustee", "NotApproved", "WrongPhase", "EmptyRoll",
+  "NotFound", "NotAdmin", "NotCreator", "NotController", "NotTrustee", "NotApproved", "WrongPhase", "EmptyRoll",
   "NoPin", "NotEligible", "AlreadyVoted", "InvalidChoice", "AnonymousCaller",
   "InvalidSignature", "SignatureExpired", "InvalidInput",
   "expected", "actual",
