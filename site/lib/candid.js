@@ -64,6 +64,7 @@ export const POLL_NAMES = [
   "id", "title", "question", "options", "admin", "phase", "created_at",
   "opened_at", "closed_at", "pin", "roll_size", "ballot_count",
   "trustees", "threshold",
+  "elections", "next",
   // Stage::Open shares its label with Phase::Open above.
   "Close", "stage", "subject", "ballots", "trustee", "approve",
   "approvals", "rejections", "required", "reached",
