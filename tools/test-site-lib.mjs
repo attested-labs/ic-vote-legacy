@@ -870,6 +870,23 @@ await group("the vendored core knows where an answer's bytes end (core 1.8.0)", 
   check("...and refused for that", /truncated/.test(short), true);
 });
 
+group("the page does not call unauthenticated answers checked", () => {
+  // The receipt and the board come from answers whose certificates nothing
+  // verifies (docs/V0_STATUS.md, "Stubbed"). Until something does, the text
+  // beside each must say so; these fail when the wording is dropped, and
+  // are to be replaced by the check itself when the page makes it.
+  const page = readFileSync(new URL("../site/index.html", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const app = readFileSync(new URL("../site/app.js", import.meta.url), "utf8");
+  const receipt = page.slice(page.indexOf('id="receipt"'), page.indexOf('id="board-block"'));
+  check("the receipt says the IC's signature on it is not checked",
+    /does <strong>not<\/strong> check the IC's signature on that answer/.test(receipt), true);
+  const board = page.slice(page.indexOf('id="board-block"'));
+  check("the board says the log is not checked against a certificate",
+    /does not check it against the IC's certificate/.test(board), true);
+  check("the Merkle root is labelled as compared with nothing",
+    app.includes('"Merkle root from witness (not checked against a certificate)"'), true);
+});
+
 group("development overrides only on a local page (config.js)", () => {
   for (const u of ["http://localhost:8080/", "http://34koz.raw.localhost:4943/site/ic-vote/", "http://127.0.0.1:4943/", "http://127.0.0.2:8080/", "http://[::1]:4943/"]) {
     check(`local: ${u}`, isLocal(u), true);

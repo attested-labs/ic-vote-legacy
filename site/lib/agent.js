@@ -224,9 +224,17 @@ export class Agent {
   /// Submit an update call and poll until it resolves.
   ///
   /// Deliberately uses the v2 submit + read_state polling path rather than
-  /// v3's synchronous reply: the result then arrives inside a certificate we
-  /// parse ourselves, which is the same object the verifier reasons about.
-  /// One code path, one thing to review.
+  /// v3's synchronous reply: the result then arrives inside a certificate,
+  /// the object a verifier can check. One code path, one thing to review.
+  ///
+  /// NOT AUTHENTICATED. The certificate is taken apart and its signature,
+  /// delegation and time are not checked: the status and the reply are what
+  /// the gateway relayed, and a gateway can write a tree that says "replied"
+  /// with any reply it likes for a call it never forwarded. The caller must
+  /// not present the value as the IC's word. What closes it is a reader in
+  /// ic-git's core that verifies a certificate and looks a path up in it
+  /// (docs/V0_STATUS.md, "Stubbed"); `certificate` is returned so that a
+  /// caller can hand the bytes to one.
   async call(method, args = [], { timeoutMs = 30_000, intervalMs = 500 } = {}) {
     const content = {
       request_type: "call",
