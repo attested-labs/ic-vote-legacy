@@ -39,7 +39,7 @@ import { certifiedData, parseCertificate, hashTree } from "../site/lib/certifica
 import * as eh from "../site/lib/election-hash.js";
 import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL, servingHost, siteHostOf } from "../site/config.js";
 import { allElections, computeVerdict, firstView, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
-import { canisterState, localRootKey, siteHostState } from "../site/lib/provenance.js";
+import { canisterState, localRootKey, registryRecord, siteHostState } from "../site/lib/provenance.js";
 import { Verifier } from "../site/lib/ic-git-core.js";
 
 /// The identity used for the administrative calls the live test needs
@@ -868,6 +868,42 @@ await group("the vendored core knows where an answer's bytes end (core 1.8.0)", 
   const [okShort, short] = await c1(whole.subarray(0, whole.length - 1));
   check("an answer cut short: not certified", okShort, false);
   check("...and refused for that", /truncated/.test(short), true);
+});
+
+await group("reading a registry record (provenance.js registryRecord)", async () => {
+  // An endpoint that answers eth_chainId with `chain` and eth_call with
+  // `ret`, in place of the global fetch for one read.
+  const asked = [];
+  const read = async (rpcUrl, ret, chain, chainId = 11155111) => {
+    const real = globalThis.fetch;
+    globalThis.fetch = async (_u, init) => {
+      const { method } = JSON.parse(init.body);
+      asked.push(method);
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: method === "eth_chainId" ? chain : ret }), { status: 200 });
+    };
+    try { return await registryRecord(rpcUrl, "0x" + "1".repeat(40), "ic-vote#site", chainId); } catch (e) { return e.message; } finally { globalThis.fetch = real; }
+  };
+  const word = (h, left) => (left ? h.padEnd(64, "0") : h.padStart(64, "0"));
+  const good = "0x" + word("AB".repeat(20), true) + "CD".repeat(32) + word("5f", false);
+  const sepolia = "0xaa36a7";
+  const r = await read("https://rpc.one.example", good, sepolia);
+  check("a record: commit, hash and time, lower-cased", [r.commit, r.bundleHash, String(r.updatedAt)], ["ab".repeat(20), "cd".repeat(32), "95"]);
+  await read("https://rpc.one.example", good, sepolia);
+  check("the chain is asked once per endpoint", asked.filter((m) => m === "eth_chainId").length, 1);
+  check("never written: null", await read("https://rpc.one.example", "0x" + "0".repeat(192), sepolia), null);
+  check("an endpoint on another chain is not read", await read("https://rpc.two.example", good, "0x1"), "the RPC endpoint is on chain 1, not 11155111");
+  check("a chain id that is not hex is no chain's", await read("https://rpc.three.example", good, "11155111"), "the RPC endpoint is on chain NaN, not 11155111");
+  const not = "registry get() did not return three ABI words";
+  check("no contract (0x) is not a record", await read("https://rpc.one.example", "0x", sepolia), not);
+  check("a word more is refused", await read("https://rpc.one.example", good + "0".repeat(64), sepolia), not);
+  check("no 0x is refused", await read("https://rpc.one.example", good.slice(2), sepolia), not);
+  check("not hex is refused", await read("https://rpc.one.example", "0x" + "zz".repeat(96), sepolia), not);
+  check("a bytes20 that overflows its word is refused",
+    await read("https://rpc.one.example", "0x" + "ab".repeat(21).padEnd(64, "0") + "cd".repeat(32) + word("5f", false), sepolia),
+    "registry get() returned a commit that overflows bytes20");
+  check("a uint64 that overflows its word is refused",
+    await read("https://rpc.one.example", "0x" + word("ab".repeat(20), true) + "cd".repeat(32) + word("1" + "0".repeat(16), false), sepolia),
+    "registry get() returned a time that overflows uint64");
 });
 
 group("the page does not call unauthenticated answers checked", () => {

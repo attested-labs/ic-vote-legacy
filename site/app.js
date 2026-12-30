@@ -232,7 +232,7 @@ async function verifyProvenance(seq = state.loadSeq) {
   const record = (key) =>
     attempt(async () => {
       if (!registry) throw new Error(`no registry configured for chain ${pin.registry_chain_id}`);
-      return prov.registryRecord(registry.rpc, registry.address, key);
+      return prov.registryRecord(registry.rpc, registry.address, key, Number(pin.registry_chain_id));
     });
 
   // The canisters, on the IC's word: the one serving this page (ic-git's git

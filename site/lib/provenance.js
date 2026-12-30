@@ -45,22 +45,32 @@ function encodeString(s) {
   return len + padded;
 }
 
-async function ethCall(rpcUrl, to, data) {
+async function rpc(rpcUrl, method, params) {
   const res = await fetch(rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "eth_call",
-      params: [{ to, data: `0x${data}` }, "latest"],
-    }),
+    body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
   });
   if (!res.ok) throw new Error(`RPC returned HTTP ${res.status}`);
   const body = await res.json();
   if (body.error) throw new Error(`RPC error: ${body.error.message}`);
-  const out = String(body.result || "").replace(/^0x/, "");
-  return out;
+  return body.result;
+}
+
+// The chain an endpoint says it is on, asked once per endpoint: hex after
+// 0x, or it is no chain's. ic-git's core asks the same of the endpoint it
+// reads through (since 1.3.0); this is the page's own read, held to the
+// same rule. A failed ask is forgotten, so the next read asks again.
+const CHAINS = new Map();
+function chainOf(rpcUrl) {
+  if (!CHAINS.has(rpcUrl)) {
+    const asked = rpc(rpcUrl, "eth_chainId", []).then((c) =>
+      typeof c === "string" && /^0x[0-9a-fA-F]+$/.test(c) ? parseInt(c, 16) : NaN
+    );
+    CHAINS.set(rpcUrl, asked);
+    asked.catch(() => CHAINS.delete(rpcUrl));
+  }
+  return CHAINS.get(rpcUrl);
 }
 
 const slot = (hex, i) => hex.slice(i * 64, (i + 1) * 64);
@@ -75,9 +85,28 @@ const slot = (hex, i) => hex.slice(i * 64, (i + 1) * 64);
 /// an all-zero struct rather than reverting, and `updatedAt == 0` is the
 /// existence flag. Reading absence as "commit 0x00.., sha256 0x00.." would let
 /// a never-published repo match a page that hashes to zero.
-export async function registryRecord(rpcUrl, registry, key) {
-  const out = await ethCall(rpcUrl, registry, SEL_GET + pad32("20") + encodeString(key));
-  if (out.length < 192) throw new Error("registry get() returned a short reply");
+///
+/// `chainId` is the chain the registry is pinned on (config.js): the
+/// endpoint must say it is on that chain before its answer is read, or a
+/// misconfigured or lying endpoint on another chain answers for the
+/// registry. The answer itself is read as ic-git's core reads it (since
+/// 1.8.0): exactly three ABI words of hex after 0x, the bytes20 filling the
+/// left of its word and the uint64 the right of its own. Anything else is
+/// not a record and throws, where only the length was looked at before and
+/// whatever sat in the commit's forty characters was compared with the pin.
+export async function registryRecord(rpcUrl, registry, key, chainId) {
+  if (chainId !== undefined) {
+    const chain = await chainOf(rpcUrl);
+    if (chain !== Number(chainId)) throw new Error(`the RPC endpoint is on chain ${chain}, not ${chainId}`);
+  }
+  const data = `0x${SEL_GET}${pad32("20")}${encodeString(key)}`;
+  const ret = await rpc(rpcUrl, "eth_call", [{ to: registry, data }, "latest"]);
+  if (typeof ret !== "string" || !/^0x[0-9a-fA-F]{192}$/.test(ret)) {
+    throw new Error("registry get() did not return three ABI words");
+  }
+  const out = ret.slice(2).toLowerCase();
+  if (!/^0{24}$/.test(slot(out, 0).slice(40))) throw new Error("registry get() returned a commit that overflows bytes20");
+  if (!/^0{48}$/.test(slot(out, 2).slice(0, 48))) throw new Error("registry get() returned a time that overflows uint64");
   const updatedAt = BigInt(`0x${slot(out, 2)}`);
   if (updatedAt === 0n) return null;
   return {
