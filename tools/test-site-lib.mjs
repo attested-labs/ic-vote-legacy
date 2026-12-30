@@ -817,6 +817,24 @@ await group("reading a site host (provenance.js siteHostState)", async () => {
   check("no git canister named is refused, not defaulted", refused, "no git canister to read the site host against");
 });
 
+await group("the vendored core knows where an answer's bytes end (core 1.8.0)", async () => {
+  // A floor under the copy, as the H0 check above is: a core before 1.8.0
+  // read an answer cut short, or one with bytes after it, as something.
+  const id = config.pollCanisterId || "umobs-yiaaa-aaaab-agyrq-cai";
+  const whole = cbor.encode({ certificate: new Uint8Array([0xa0]) });
+  const answer = (bytes) => async () => new Response(bytes, { status: 200 });
+  const c1 = async (bytes) => {
+    const r = await canisterState("https://icp-api.io", id, { fetch: answer(bytes) });
+    return [r.certified, r.checks.find((c) => c.id === "C1")?.detail ?? ""];
+  };
+  const [okAfter, after] = await c1(concat(whole, new Uint8Array([0])));
+  check("bytes after the answer: not certified", okAfter, false);
+  check("...and refused for that", /1 bytes follow the value/.test(after), true);
+  const [okShort, short] = await c1(whole.subarray(0, whole.length - 1));
+  check("an answer cut short: not certified", okShort, false);
+  check("...and refused for that", /truncated/.test(short), true);
+});
+
 group("development overrides only on a local page (config.js)", () => {
   for (const u of ["http://localhost:8080/", "http://34koz.raw.localhost:4943/site/ic-vote/", "http://127.0.0.1:4943/", "http://127.0.0.2:8080/", "http://[::1]:4943/"]) {
     check(`local: ${u}`, isLocal(u), true);
