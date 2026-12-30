@@ -183,6 +183,24 @@ group("candid encoding", () => {
   check("fieldHash('id') is stable", candid.fieldHash("id"), 23515);
 });
 
+group("candid decoding knows where the reply ends", () => {
+  const refusal = (hex) => { try { candid.decodeOne(fromHex(hex), principalToText); return null; } catch (e) { return e.message; } };
+  const one = "4449444c0001780100000000000000"; // (1 : nat64)
+  check("a whole reply", candid.decodeOne(fromHex(one), principalToText), 1n);
+  check("a byte after the last value is refused", refusal(one + "00"), "1 bytes follow the candid reply's last value");
+  check("a nat64 cut short is refused", refusal(one.slice(0, -2)), "truncated candid message");
+  check("a nat32 cut short is refused", refusal("4449444c000179010000"), "truncated candid message");
+  // vec null, claiming 2^42 values in no bytes: refused by its count, not
+  // walked.
+  check("a vec that claims more values than bytes are left is refused",
+    refusal("4449444c016d7f010080808080808001"), "truncated candid message: a vec of 4398046511104 values in 0 bytes");
+  // vec nat8 and a record still read: (record { id = 7 : nat64 }, blob 0102).
+  const id = candid.leb(candid.fieldHash("id")).map((b) => b.toString(16).padStart(2, "0")).join("");
+  check("a record and a blob read whole",
+    (() => { const [rec, blob] = candid.decodeArgs(fromHex("4449444c026c01" + id + "786d7b020001" + "0700000000000000" + "020102"), principalToText); return [String(rec.id), toHex(blob)]; })(),
+    ["7", "0102"]);
+});
+
 group("request id (representation-independent hash)", () => {
   // Field order must not change the id; that is the property the whole
   // signing scheme rests on.
