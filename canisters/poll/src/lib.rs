@@ -303,7 +303,14 @@ fn whoami() -> Principal {
 
 #[ic_cdk::init]
 fn init() {
-    STORE.with(|s| recertify(&s.borrow()));
+    STORE.with(|s| {
+        // A new canister has a creators' list, an empty one: only a state
+        // from before the list is given its administrators at an upgrade
+        // (`Store::seed_creators`), and a controller who created elections
+        // here does not become a creator by one.
+        s.borrow_mut().creators = Some(Vec::new());
+        recertify(&s.borrow());
+    });
 }
 
 /// Stable-state format version, bumped on every incompatible change to
