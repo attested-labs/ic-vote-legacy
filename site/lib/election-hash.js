@@ -203,6 +203,25 @@ export function merkleRecompute(leafHex, steps) {
   return acc;
 }
 
+/// How many of the manifest's trustees attest the count: approvals in the
+/// published record of the closing stage, counted only when that record is
+/// on OUR tally hash, only from trustees the manifest names, and one for
+/// each trustee however many times the record lists them. The canister
+/// publishes each trustee's latest decision once; a record that lists one
+/// twice is not the canister's, and tools/verify-election.mjs fails it
+/// (check H) where this counts the trustee once, as approving only if
+/// every entry of theirs approves.
+export function trusteesAttesting(closing, manifest, tallyHex) {
+  if (!closing || closing.subject !== tallyHex || !Array.isArray(closing.ballots)) return 0;
+  const named = new Set(manifest.trustees);
+  const says = new Map();
+  for (const b of closing.ballots) {
+    if (!named.has(b.trustee)) continue;
+    says.set(b.trustee, (says.get(b.trustee) ?? true) && b.approve === true);
+  }
+  return [...says.values()].filter(Boolean).length;
+}
+
 /// Recompute the whole board from published data.
 ///
 /// Returns the head, per-option counts, and the tally hash, plus the first

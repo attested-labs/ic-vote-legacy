@@ -326,6 +326,18 @@ function witness(leaves, index) {
 
 // --- the verdict ----------------------------------------------------------
 
+group("trustees attesting the count (election-hash.js trusteesAttesting)", () => {
+  const manifest = { trustees: ["t1", "t2", "t3"] };
+  const rec = (ballots, subject = "aa") => ({ stage: { Close: null }, subject, ballots });
+  const yes = (trustee) => ({ trustee, approve: true });
+  check("two of three approve", eh.trusteesAttesting(rec([yes("t1"), yes("t2"), { trustee: "t3", approve: false }]), manifest, "aa"), 2);
+  check("a trustee listed twice counts once", eh.trusteesAttesting(rec([yes("t1"), yes("t1")]), manifest, "aa"), 1);
+  check("...and not at all when one of the entries rejects", eh.trusteesAttesting(rec([yes("t1"), { trustee: "t1", approve: false }]), manifest, "aa"), 0);
+  check("an outsider does not count", eh.trusteesAttesting(rec([yes("t9"), yes("t2")]), manifest, "aa"), 1);
+  check("approvals of another tally do not count", eh.trusteesAttesting(rec([yes("t1"), yes("t2")], "bb"), manifest, "aa"), 0);
+  check("no record: none", eh.trusteesAttesting(null, manifest, "aa"), 0);
+});
+
 group("what a voter is shown is what the signature covers (election-hash.js ballotText)", () => {
   // The manifest is hashed and the choice signed against that hash, as a
   // number. The view is another query's answer: one that swapped two

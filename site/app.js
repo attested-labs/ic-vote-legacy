@@ -581,10 +581,7 @@ function renderBoard() {
   // canister's `approvals`/`reached` summary is not consulted, for the same
   // reason get_tally is not.
   const closing = (state.current.approvals ?? []).find((a) => "Close" in a.stage) ?? null;
-  const trusteeSet = new Set(manifest.trustees);
-  const attested = closing && closing.subject === board.tallyHash
-    ? closing.ballots.filter((b) => b.approve && trusteeSet.has(b.trustee)).length
-    : 0;
+  const attested = eh.trusteesAttesting(closing, manifest, board.tallyHash);
   const trusteeLine = manifest.threshold === 0
     ? "not required by the manifest"
     : `${attested} of ${manifest.threshold} required (${manifest.trustees.length} named)`;
