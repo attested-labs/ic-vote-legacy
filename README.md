@@ -178,7 +178,7 @@ in a public issue.
 |---|---|
 | `canisters/poll/` | The poll canister: roll, ballot box, hash-chained public log, certified Merkle root |
 | `site/` | The voter-facing bundle. No build step and no npm dependencies, so the served bytes are the reviewed source |
-| `site/lib/` | Hand-written primitives: sha256, keccak256, CBOR, candid, IC agent, certificate reader, verdict rules |
+| `site/lib/` | Hand-written primitives: sha256, keccak256, CBOR, candid, IC agent, certificate reader, verdict rules, which election is on screen and the one ballot it enables |
 | `tools/` | Independent verifier, tamper tests, end-to-end demo, `check.sh` |
 
 ## Target, stated up front

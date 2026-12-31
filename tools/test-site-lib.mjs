@@ -41,6 +41,7 @@ import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL, servin
 import { allElections, computeVerdict, firstView, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
 import { canisterState, localRootKey, registryRecord, siteHostState } from "../site/lib/provenance.js";
 import { Verifier } from "../site/lib/ic-git-core.js";
+import { newSelection } from "../site/lib/selection.js";
 
 /// The identity used for the administrative calls the live test needs
 /// (creating an election and enrolling the generated voter). Named rather than
@@ -387,6 +388,138 @@ await group("the elections are read a page at a time (verifier.js allElections)"
   // And the page asks for them no other way.
   const app = readFileSync(new URL("../site/app.js", import.meta.url), "utf8");
   check("app.js lists elections by the page", [/query\("list_elections"\)/.test(app), /list_elections_page/.test(app)], [false, true]);
+});
+
+group("one election on screen, one ballot form (selection.js)", () => {
+  // Two open elections with the voter on both rolls, A = [Yes, No] and
+  // B = [Reject, Adopt, Abstain]: the case in which a form left over from A
+  // would cast into B, with A's option number.
+  const me = "voter-principal";
+  const election = (id, options, phase = { Open: null }) => ({
+    view: { id, phase, manifest_hash: `hash-${id}` },
+    manifest: { id, title: `Election ${id}`, question: "?", options },
+    roll: [me], log: [], head: {}, approvals: [],
+    board: { manifestHash: `computed-${id}` },
+  });
+  const A = () => election(1n, ["Yes", "No"]);
+  const B = () => election(2n, ["Reject", "Adopt", "Abstain"]);
+  const green = { verdict: GREEN, ballot: "allowed" };
+  const yellow = { verdict: YELLOW, ballot: "requires-acknowledgement" };
+  const red = { verdict: RED, ballot: "blocked" };
+  const refusal = (fn) => { try { fn(); return null; } catch (e) { return e.message; } };
+  const changed = /The election on screen changed before this ballot was sent\. Nothing was cast\./;
+
+  // One election, start to finish.
+  let s = newSelection(me);
+  check("before any pick there is no ballot", [s.ballot().gate, s.ballot().options, s.ballot().ticket], ["loading", null, null]);
+  check("...and token 0 is no pick", [s.holds(0), s.loaded(0, A()), s.checked(0, green)], [false, false, false]);
+  const a = s.select(1n);
+  check("picked: no options, no ticket", [String(s.id), s.ballot().gate, s.ballot().options, s.ballot().ticket], ["1", "loading", null, null]);
+  check("a verdict before the election's data is not kept", [s.checked(a, green), s.verdict], [false, null]);
+  check("loaded", s.loaded(a, A()), true);
+  check("loaded but unchecked: still no options, no ticket", [s.ballot().gate, s.ballot().options, s.ballot().ticket], ["checking", null, null]);
+  check("checked", s.checked(a, green), true);
+  const ticketA = s.ballot().ticket;
+  check("checked GREEN: the options, and a ticket naming the election, the hash this client computed and the options",
+    [s.ballot().gate, String(ticketA.electionId), ticketA.manifestHash, ticketA.options], ["none", "1", "computed-1", ["Yes", "No"]]);
+  check("the ticket cannot be edited", [Object.isFrozen(ticketA), Object.isFrozen(ticketA.options)], [true, true]);
+  check("a second verdict for the same pick is not kept", [s.checked(a, red), s.verdict.verdict], [false, GREEN]);
+  check("nor a second load", s.loaded(a, B()), false);
+
+  // The finding: B is picked while A's form is up.
+  const b = s.select(2n);
+  check("picking B drops A's data and verdict at once", [s.current, s.verdict, s.ballot().gate, s.ballot().ticket], [null, null, "loading", null]);
+  check("A's form, submitted before B has loaded, is refused", changed.test(refusal(() => s.begin(ticketA, 1)) ?? ""), true);
+  s.loaded(b, B());
+  check("...and after B has loaded, unchecked", changed.test(refusal(() => s.begin(ticketA, 1)) ?? ""), true);
+  check("no cast was admitted", s.casting, false);
+  // A's slow check ends now.
+  check("A's check, ending late, is not kept", [s.checked(a, green), s.verdict, s.ballot().gate], [false, null, "checking"]);
+  check("A's data, arriving late, is not kept", [s.loaded(a, A()), s.current.manifest.id.toString()], [false, "2"]);
+  s.checked(b, green);
+  check("...and after B's own check: A's ticket is still not B's", changed.test(refusal(() => s.begin(ticketA, 1)) ?? ""), true);
+  const ticketB = s.ballot().ticket;
+  check("B's ticket is B's", [String(ticketB.electionId), ticketB.manifestHash, ticketB.options], ["2", "computed-2", ["Reject", "Adopt", "Abstain"]]);
+  const order = s.begin(ticketB, 1);
+  check("a cast on B's ticket carries B's id, hash and the option at that number",
+    [String(order.electionId), order.manifestHash, order.choice, order.option], ["2", "computed-2", 1, "Adopt"]);
+  check("while it is on its way no other election can be picked", [s.casting, s.select(1n), s.holds(b)], [true, null, true]);
+  check("...and no second cast starts", /already on its way/.test(refusal(() => s.begin(ticketB, 0)) ?? ""), true);
+  s.end();
+  check("once it has ended one can", s.select(1n) !== null, true);
+
+  // A ticket copied by hand is held to what is on screen.
+  s = newSelection(me);
+  let t = s.select(2n);
+  s.loaded(t, B());
+  s.checked(t, green);
+  const real = s.ballot().ticket;
+  for (const [label, forged] of [
+    ["another election's id", { ...real, electionId: 1n }],
+    ["another manifest hash", { ...real, manifestHash: "computed-1" }],
+    ["a shorter option list", { ...real, options: ["Reject", "Adopt"] }],
+    ["the options in another order", { ...real, options: ["Adopt", "Reject", "Abstain"] }],
+    ["another pick's token", { ...real, token: real.token + 1 }],
+  ]) {
+    check(`a ticket with ${label} is refused`, changed.test(refusal(() => s.begin(forged, 0)) ?? ""), true);
+  }
+  check("no ticket at all is refused", changed.test(refusal(() => s.begin(null, 0)) ?? ""), true);
+  for (const choice of [-1, 3, 1.5, NaN]) {
+    check(`option number ${choice} is refused`, refusal(() => s.begin(real, choice)), "Pick one of the options shown.");
+  }
+  check("none of those started a cast", s.casting, false);
+
+  // The verdict decides, per pick.
+  const under = (data, verdict) => {
+    const sel = newSelection(me);
+    const token = sel.select(data.view.id);
+    sel.loaded(token, data);
+    sel.checked(token, verdict);
+    return { sel, token };
+  };
+  let u = under(A(), red);
+  check("RED: the options are shown, and no ticket", [u.sel.ballot().gate, u.sel.ballot().options, u.sel.ballot().ticket], ["blocked", ["Yes", "No"], null]);
+  check("...and RED cannot be acknowledged away", [u.sel.acknowledge(u.token, true), u.sel.ballot().ticket], [false, null]);
+  u = under(A(), yellow);
+  check("YELLOW: no ticket until acknowledged", [u.sel.ballot().gate, u.sel.ballot().ticket], ["acknowledge", null]);
+  check("...an acknowledgement under another pick's token is not kept", [u.sel.acknowledge(u.token + 1, true), u.sel.ballot().ticket], [false, null]);
+  check("...acknowledged: a ticket", [u.sel.acknowledge(u.token, true), u.sel.ballot().gate, u.sel.ballot().ticket !== null], [true, "none", true]);
+  const acked = u.sel.ballot().ticket;
+  const next = u.sel.select(2n);
+  u.sel.loaded(next, B());
+  u.sel.checked(next, yellow);
+  check("...and the acknowledgement does not carry to the next election", [u.sel.ballot().gate, u.sel.ballot().ticket], ["acknowledge", null]);
+  check("...nor does the ticket it enabled", changed.test(refusal(() => u.sel.begin(acked, 0)) ?? ""), true);
+
+  u = under(election(1n, ["Yes", "No"], { Closed: null }), green);
+  check("a closed election: its phase, no ticket", [u.sel.ballot().gate, u.sel.ballot().phase, u.sel.ballot().ticket], ["phase", "Closed", null]);
+  u = under({ ...A(), manifest: null, board: undefined }, green);
+  check("a draft with no manifest: no options, no ticket", [u.sel.ballot().gate, u.sel.ballot().options, u.sel.ballot().ticket], ["unopened", null, null]);
+  u = under({ ...A(), log: [{ voter: me }] }, green);
+  check("a voter already in the log: no ticket", [u.sel.ballot().gate, u.sel.ballot().ticket], ["none", null]);
+  u = under({ ...A(), board: undefined }, green);
+  check("no recomputed manifest hash: no ticket", u.sel.ballot().ticket, null);
+  // The options are the manifest's, whatever the view says (ballotText).
+  u = under({ ...A(), view: { id: 1n, phase: { Open: null }, options: ["No", "Yes"] } }, green);
+  check("the ticket's options are the manifest's", u.sel.ballot().ticket.options, ["Yes", "No"]);
+
+  // And the page keeps no election of its own beside the selection's.
+  const app = readFileSync(new URL("../site/app.js", import.meta.url), "utf8");
+  check("app.js holds no current election, verdict or acknowledgement of its own",
+    /state\.(current|verdict|acknowledged|loadSeq)\b/.test(app), false);
+  const onCast = app.slice(app.indexOf("async function onCast("), app.indexOf("function renderBoard("));
+  check("onCast is found", onCast.length > 0 && app.indexOf("function renderBoard(") > 0, true);
+  check("onCast signs and sends what the ticket admitted", [
+    /state\.sel\.begin\(ticket, /.test(onCast),
+    /order\.manifestHash/.test(onCast), /\["nat64", order\.electionId\]/.test(onCast), /\["nat32", order\.choice\]/.test(onCast),
+  ], [true, true, true, true]);
+  check("...and reads the selection for nothing else", onCast.match(/state\.sel\.\w+/g).sort().filter((m, i, all) => all.indexOf(m) === i),
+    ["state.sel.begin", "state.sel.end", "state.sel.holds"]);
+  const select = app.slice(app.indexOf("async function selectElection("), app.indexOf("async function loadElection("));
+  check("selectElection empties the screen before its first await",
+    select.indexOf("renderSelecting();") > 0 && select.indexOf("renderSelecting();") < select.indexOf("await "), true);
+  check("...and draws a verdict only if the selection kept it",
+    /if \(!state\.sel\.checked\(token, verdict\)\) return;\n\s*renderVerdict\(verdict\);\n\s*renderBallot\(\);/.test(select), true);
 });
 
 group("verdict rules", () => {
