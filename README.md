@@ -160,7 +160,7 @@ prints the page's address at the host to open in a browser.
 ## License
 
 The Business Source License 1.1: [LICENSE](LICENSE), for every version
-after commit `442cc40`. It is not an open source license. The source is
+that carries it. It is not an open source license. The source is
 public, and anyone may read it, build it, change it and run it other
 than in production. Each version becomes Apache-2.0 four years after it
 is published.
@@ -173,9 +173,9 @@ one, to create elections, vote and verify. Running the poll canister or
 the ballot page as a service needs permission:
 https://github.com/attested-labs/ic-vote/issues.
 
-Commit `442cc40` and everything before it were published under
-Apache-2.0 ([licenses/Apache-2.0.txt](licenses/Apache-2.0.txt)) and
-stay under it.
+What was published before it carries Apache-2.0
+([licenses/Apache-2.0.txt](licenses/Apache-2.0.txt)) and stays under
+it.
 
 The ballot page also contains
 `@noble/curves` and `@noble/hashes`, inside ic-git's vendored core

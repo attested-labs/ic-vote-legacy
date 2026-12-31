@@ -4,13 +4,12 @@ Parameters
 
 Licensor:             Jesse Glass
 
-Licensed Work:        ic-vote, every version published after commit
-                      442cc409c5f84749c10a92d059ebee2a8d7c2b61.
+Licensed Work:        ic-vote, every version that carries this License.
                       The Licensed Work is (c) 2026 Jesse Glass.
 
-                      That commit and every version before it were
-                      published under the Apache License, Version 2.0
-                      (licenses/Apache-2.0.txt), and remain under it.
+                      The versions published before it carry the Apache
+                      License, Version 2.0 (licenses/Apache-2.0.txt), and
+                      remain under it.
 
 Additional Use Grant: You may make production use of the Licensed Work in
                       the following ways.
