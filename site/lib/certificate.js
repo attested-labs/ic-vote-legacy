@@ -8,13 +8,22 @@
 // canister's module hash and controllers the page no longer reads a
 // certificate through this file at all: provenance.canisterState hands that
 // to ic-git's vendored core, which verifies the chain before it reads the
-// tree (ic-git docs/CERTIFIED.md). What remains here serves one reader: the
-// election's `certified_head`, whose certificate the page and the CLI
-// verifier still take apart structurally (check G) without authenticating
-// it. That gap is named in docs/V0_STATUS.md; a certificate whose structure
-// checks out but whose signature was never verified is exactly what a
-// malicious replica would produce, and nothing in this file may be described
-// as proving otherwise.
+// tree (ic-git docs/CERTIFIED.md). What remains here has two readers. The
+// agent (agent.js) reads a call's status and reply out of a read_state
+// certificate with lookupPath, unauthenticated. And the tests read the
+// election's `certified_head` with certifiedData and hashTree, as the CLI
+// verifier does with a copy of its own (check G); the page itself does not
+// open that certificate. Both gaps are named in docs/V0_STATUS.md; a
+// certificate whose structure checks out but whose signature was never
+// verified is exactly what a malicious replica would produce, and nothing
+// in this file may be described as proving otherwise.
+//
+// hashTree and lookupPath duplicate treeHash and lookup in ic-git's core
+// (ic-git-core.js), which also holds what this file lacks: signedRoot and
+// delegatedKey, the signature and the delegation. The core's public object
+// hands out none of them. When it exports a reader that verifies a
+// certificate and looks a path up in it, the readers of this file move to
+// it and the tree code here goes.
 
 import { concat, equalBytes, sha256, utf8 } from "./sha256.js";
 import * as cbor from "./cbor.js";

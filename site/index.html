@@ -39,9 +39,11 @@
         <summary>What this check does and does not prove</summary>
         <p>
           A passing check means the bytes running in this browser hash to a
-          bundle attested on-chain at a reviewed commit, served by a canister
-          whose module hash independent verifiers reproduced from source. That
-          closes <em>malicious server serves malicious client</em>.
+          bundle recorded on-chain at a reviewed commit, and that the
+          canisters behind it run the builds recorded there, each changed
+          only by a vote of its approvers: their module hashes and
+          controllers are read from certificates the IC signed. That closes
+          <em>malicious server serves malicious client</em>.
         </p>
         <p>
           It does <strong>not</strong> close a compromised browser or operating
@@ -91,6 +93,13 @@
           so it cannot be produced without every entry before yours. If the
           published board ever stops containing it, the board was rewritten.
         </p>
+        <p class="caveat">
+          This receipt is the canister's answer as the gateway relayed it.
+          The page does <strong>not</strong> check the IC's signature on that
+          answer, so a gateway that dropped your ballot could show the same
+          text. Look for the entry hash in a bulletin exported later, from
+          another machine if you can.
+        </p>
         <pre id="receipt-body" class="mono"></pre>
       </div>
 
@@ -98,7 +107,10 @@
         <h3>Bulletin board</h3>
         <p class="caveat">
           Every number below is recomputed in this browser from the published
-          ballot log. The canister's own tally is not used.
+          ballot log. The canister's own tally is not used. The log itself
+          is read by query, through the gateway: this page does not check it
+          against the IC's certificate of the canister's state, and the
+          Merkle root shown is computed and compared with nothing.
         </p>
         <div id="board"></div>
         <button id="export" type="button">

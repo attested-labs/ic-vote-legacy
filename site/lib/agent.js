@@ -26,22 +26,10 @@ const EXPIRY_NS = 4n * 60n * 1_000_000_000n;
 
 // --- representation-independent hashing (the request id) ------------------
 
-function leb128(nBig) {
-  let n = BigInt(nBig);
-  const out = [];
-  do {
-    let byte = Number(n & 0x7fn);
-    n >>= 7n;
-    if (n !== 0n) byte |= 0x80;
-    out.push(byte);
-  } while (n !== 0n);
-  return new Uint8Array(out);
-}
-
 function hashValue(value) {
   if (value instanceof Uint8Array) return sha256(value);
   if (typeof value === "string") return sha256(utf8(value));
-  if (typeof value === "bigint" || typeof value === "number") return sha256(leb128(value));
+  if (typeof value === "bigint" || typeof value === "number") return sha256(new Uint8Array(candid.leb(value)));
   if (Array.isArray(value)) return sha256(concat(...value.map(hashValue)));
   if (value instanceof Map) return hashMap(value);
   if (value && typeof value === "object") return hashMap(new Map(Object.entries(value)));
@@ -236,9 +224,17 @@ export class Agent {
   /// Submit an update call and poll until it resolves.
   ///
   /// Deliberately uses the v2 submit + read_state polling path rather than
-  /// v3's synchronous reply: the result then arrives inside a certificate we
-  /// parse ourselves, which is the same object the verifier reasons about.
-  /// One code path, one thing to review.
+  /// v3's synchronous reply: the result then arrives inside a certificate,
+  /// the object a verifier can check. One code path, one thing to review.
+  ///
+  /// NOT AUTHENTICATED. The certificate is taken apart and its signature,
+  /// delegation and time are not checked: the status and the reply are what
+  /// the gateway relayed, and a gateway can write a tree that says "replied"
+  /// with any reply it likes for a call it never forwarded. The caller must
+  /// not present the value as the IC's word. What closes it is a reader in
+  /// ic-git's core that verifies a certificate and looks a path up in it
+  /// (docs/V0_STATUS.md, "Stubbed"); `certificate` is returned so that a
+  /// caller can hand the bytes to one.
   async call(method, args = [], { timeoutMs = 30_000, intervalMs = 500 } = {}) {
     const content = {
       request_type: "call",

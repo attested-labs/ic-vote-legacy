@@ -131,6 +131,9 @@ Turning it off deletes the canister, and the origin with it. After a push,
 `tools/push-ic-git.sh` waits for the git canister to copy the commit to the
 host, and checks that the host's `/.well-known/ic-git-site` names this repo
 and the git canister, and that the host answers with the staged policy.
+A check that fails is said where it is found and the run ends non-zero, as
+it does when `git commit` fails in `dist/`: a chain gated on the script
+does not go on to the site record.
 
 Moving `HOME` changes the origin, and keys kept in browsers do not follow,
 so it is done only while no election is open. `HOME` can also be a custom

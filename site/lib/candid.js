@@ -10,6 +10,12 @@
 // deliberately CLI-only in V0 -- it is the operation that decides who may
 // vote, and it should not be reachable from a web page a voter can be phished
 // onto.
+//
+// The decoder duplicates `candid` in ic-git's core (ic-git-core.js, between
+// its "=== codec ===" lines), fieldHash its idlHash and leb its uleb. The
+// core's public object hands out none of the three, so these stay until it
+// does. The core's reader gives a record as its values in field-id order;
+// this one names the fields from POLL_NAMES, which is what the page reads.
 
 const PRIM = {
   "-1": "null",
@@ -87,7 +93,9 @@ function nameOf(hash) {
 
 // --- encoding -------------------------------------------------------------
 
-function leb(nBig) {
+/// Unsigned LEB128, as a list of bytes. The one writer of it here: the
+/// request id (agent.js) hashes a number in the same form.
+export function leb(nBig) {
   let n = BigInt(nBig);
   const out = [];
   do {
@@ -186,6 +194,18 @@ class Reader {
     this.i += n;
     return v;
   }
+  /// Where the next `n` bytes start, stepping over them: for the DataView
+  /// reads of fixed-width numbers, so one cut short is refused as any other
+  /// read is.
+  skip(n) {
+    if (this.i + n > this.b.length) throw new Error("truncated candid message");
+    const at = this.i;
+    this.i += n;
+    return at;
+  }
+  left() {
+    return this.b.length - this.i;
+  }
   leb() {
     let result = 0n;
     let shift = 0n;
@@ -270,39 +290,25 @@ function readValue(r, type, table, principalToText) {
       case "nat8":
         return r.byte();
       case "nat16": {
-        const v = r.view.getUint16(r.i, true);
-        r.i += 2;
-        return v;
+        return r.view.getUint16(r.skip(2), true);
       }
       case "nat32": {
-        const v = r.view.getUint32(r.i, true);
-        r.i += 4;
-        return v;
+        return r.view.getUint32(r.skip(4), true);
       }
       case "nat64": {
-        const v = r.view.getBigUint64(r.i, true);
-        r.i += 8;
-        return v;
+        return r.view.getBigUint64(r.skip(8), true);
       }
       case "int8": {
-        const v = r.view.getInt8(r.i);
-        r.i += 1;
-        return v;
+        return r.view.getInt8(r.skip(1));
       }
       case "int16": {
-        const v = r.view.getInt16(r.i, true);
-        r.i += 2;
-        return v;
+        return r.view.getInt16(r.skip(2), true);
       }
       case "int32": {
-        const v = r.view.getInt32(r.i, true);
-        r.i += 4;
-        return v;
+        return r.view.getInt32(r.skip(4), true);
       }
       case "int64": {
-        const v = r.view.getBigInt64(r.i, true);
-        r.i += 8;
-        return v;
+        return r.view.getBigInt64(r.skip(8), true);
       }
       case "text": {
         const n = Number(r.leb());
@@ -336,6 +342,11 @@ function readValue(r, type, table, principalToText) {
       // vec nat8 is candid's blob; hand it back as bytes rather than an array
       // of 20,000 numbers.
       if (entry.inner === -5) return r.take(n).slice();
+      // The count is the reply's own claim: one past the bytes left is
+      // refused before it is walked, as ic-git's core refuses it. Every
+      // value this page reads fills a byte at least; a vec of null or of
+      // reserved, which fills none, is not read.
+      if (n > r.left()) throw new Error(`truncated candid message: a vec of ${n} values in ${r.left()} bytes`);
       const out = [];
       for (let i = 0; i < n; i++) out.push(readValue(r, entry.inner, table, principalToText));
       return out;
@@ -371,6 +382,10 @@ export function decodeArgs(bytes, principalToText) {
   const types = [];
   for (let i = 0; i < n; i++) types.push(Number(r.sleb()));
   const values = types.map((t) => readValue(r, t, table, principalToText));
+  // The whole of `bytes` is the reply: what follows its last value was
+  // never read, and a reply that carries any is refused, as a CBOR value
+  // with trailing bytes is (cbor.js) and as ic-git's core refuses both.
+  if (r.left() !== 0) throw new Error(`${r.left()} bytes follow the candid reply's last value`);
   return values;
 }
 

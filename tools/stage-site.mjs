@@ -52,7 +52,10 @@
 //    text, and the hosts the page talks to, and allows nothing else: a
 //    script a gateway, a proxy or an extension adds to the page is not run,
 //    whether inline or fetched from the page's own origin, and a script
-//    that did run could send what it read nowhere but those hosts. A header
+//    that did run could fetch from nowhere but those hosts. That is less
+//    than keeping what it read in: the IC's API relays a call to any
+//    canister, an attacker's among them, and the policy does not stop the
+//    page being navigated to another address with the key in it. A header
 //    and not a <meta> in the page: a header binds the document before any
 //    of it is parsed, a <meta> only what comes after it. What it does not
 //    do: whoever can rewrite the page in transit can drop the header too,

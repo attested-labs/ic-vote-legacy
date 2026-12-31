@@ -232,7 +232,7 @@ async function verifyProvenance(seq = state.loadSeq) {
   const record = (key) =>
     attempt(async () => {
       if (!registry) throw new Error(`no registry configured for chain ${pin.registry_chain_id}`);
-      return prov.registryRecord(registry.rpc, registry.address, key);
+      return prov.registryRecord(registry.rpc, registry.address, key, Number(pin.registry_chain_id));
     });
 
   // The canisters, on the IC's word: the one serving this page (ic-git's git
@@ -534,6 +534,9 @@ async function onCast(event) {
       ["blob", sig],
       ["nat64", sigExpiresAt],
     ]);
+    // The reply as agent.js read it out of a read_state certificate whose
+    // signature nothing checked: what the gateway relayed. The text beside
+    // the receipt (index.html) says so.
     const receipt = unwrap(value);
     $("receipt").classList.remove("hidden");
     $("receipt-body").textContent = [
@@ -566,6 +569,10 @@ function renderBoard() {
   // The certified head is a separate claim from the recomputed board: the
   // board says "these ballots produce this head", the certificate says "the
   // canister's state commits to this head". Both, or neither is worth much.
+  // The page has only the first: it computes the root this election's leaf
+  // and witness give and shows it, and does not open head.certificate, whose
+  // certified_data the root must equal and whose signature must hold
+  // (check G; docs/V0_STATUS.md, "Stubbed"). The label says so.
   const leaf = eh.merkleLeaf(manifest.id, board.manifestHash, board.logHead, head.ballot_count);
   const root = eh.merkleRecompute(leaf, head.witness);
 
@@ -574,10 +581,7 @@ function renderBoard() {
   // canister's `approvals`/`reached` summary is not consulted, for the same
   // reason get_tally is not.
   const closing = (state.current.approvals ?? []).find((a) => "Close" in a.stage) ?? null;
-  const trusteeSet = new Set(manifest.trustees);
-  const attested = closing && closing.subject === board.tallyHash
-    ? closing.ballots.filter((b) => b.approve && trusteeSet.has(b.trustee)).length
-    : 0;
+  const attested = eh.trusteesAttesting(closing, manifest, board.tallyHash);
   const trusteeLine = manifest.threshold === 0
     ? "not required by the manifest"
     : `${attested} of ${manifest.threshold} required (${manifest.trustees.length} named)`;
@@ -589,7 +593,7 @@ function renderBoard() {
       el("dt", { textContent: "Recomputed head" }), el("dd", { textContent: board.logHead }),
       el("dt", { textContent: "Recomputed tally hash" }), el("dd", { textContent: board.tallyHash }),
       el("dt", { textContent: "Trustees attesting this count" }), el("dd", { textContent: trusteeLine }),
-      el("dt", { textContent: "Merkle root from witness" }), el("dd", { textContent: root }),
+      el("dt", { textContent: "Merkle root from witness (not checked against a certificate)" }), el("dd", { textContent: root }),
     ])
   );
 

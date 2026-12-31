@@ -39,7 +39,7 @@ import { certifiedData, parseCertificate, hashTree } from "../site/lib/certifica
 import * as eh from "../site/lib/election-hash.js";
 import { HOME, config, configFromURL, hostFor, isLocal, movedTo, pageURL, servingHost, siteHostOf } from "../site/config.js";
 import { allElections, computeVerdict, firstView, GREEN, YELLOW, RED, BAD } from "../site/lib/verifier.js";
-import { canisterState, localRootKey, siteHostState } from "../site/lib/provenance.js";
+import { canisterState, localRootKey, registryRecord, siteHostState } from "../site/lib/provenance.js";
 import { Verifier } from "../site/lib/ic-git-core.js";
 
 /// The identity used for the administrative calls the live test needs
@@ -183,6 +183,24 @@ group("candid encoding", () => {
   check("fieldHash('id') is stable", candid.fieldHash("id"), 23515);
 });
 
+group("candid decoding knows where the reply ends", () => {
+  const refusal = (hex) => { try { candid.decodeOne(fromHex(hex), principalToText); return null; } catch (e) { return e.message; } };
+  const one = "4449444c0001780100000000000000"; // (1 : nat64)
+  check("a whole reply", candid.decodeOne(fromHex(one), principalToText), 1n);
+  check("a byte after the last value is refused", refusal(one + "00"), "1 bytes follow the candid reply's last value");
+  check("a nat64 cut short is refused", refusal(one.slice(0, -2)), "truncated candid message");
+  check("a nat32 cut short is refused", refusal("4449444c000179010000"), "truncated candid message");
+  // vec null, claiming 2^42 values in no bytes: refused by its count, not
+  // walked.
+  check("a vec that claims more values than bytes are left is refused",
+    refusal("4449444c016d7f010080808080808001"), "truncated candid message: a vec of 4398046511104 values in 0 bytes");
+  // vec nat8 and a record still read: (record { id = 7 : nat64 }, blob 0102).
+  const id = candid.leb(candid.fieldHash("id")).map((b) => b.toString(16).padStart(2, "0")).join("");
+  check("a record and a blob read whole",
+    (() => { const [rec, blob] = candid.decodeArgs(fromHex("4449444c026c01" + id + "786d7b020001" + "0700000000000000" + "020102"), principalToText); return [String(rec.id), toHex(blob)]; })(),
+    ["7", "0102"]);
+});
+
 group("request id (representation-independent hash)", () => {
   // Field order must not change the id; that is the property the whole
   // signing scheme rests on.
@@ -191,6 +209,14 @@ group("request id (representation-independent hash)", () => {
   check("order-independent", toHex(a), toHex(b));
   const c = requestId({ request_type: "call", method_name: "casT", sender: ANONYMOUS });
   check("content-sensitive", toHex(a) !== toHex(c), true);
+  // The interface spec's own example, and a number: hashed as its unsigned
+  // LEB128 (624485 is e5 8e 26), which candid.js writes for both uses.
+  check("the interface spec's example request",
+    toHex(requestId({ request_type: "call", canister_id: fromHex("00000000000004d2"), method_name: "hello", arg: fromHex("4449444c00fd2a") })),
+    "8781291c347db32a9d8c10eb62b710fce5a93be676474c42babc74c51858f94b");
+  check("leb(624485)", toHex(new Uint8Array(candid.leb(624485))), "e58e26");
+  check("a number is hashed as its LEB128", toHex(requestId({ n: 624485n })),
+    toHex(sha256(concat(sha256(utf8("n")), sha256(fromHex("e58e26"))))));
 });
 
 await group("identity storage round-trip", async () => {
@@ -299,6 +325,18 @@ function witness(leaves, index) {
 }
 
 // --- the verdict ----------------------------------------------------------
+
+group("trustees attesting the count (election-hash.js trusteesAttesting)", () => {
+  const manifest = { trustees: ["t1", "t2", "t3"] };
+  const rec = (ballots, subject = "aa") => ({ stage: { Close: null }, subject, ballots });
+  const yes = (trustee) => ({ trustee, approve: true });
+  check("two of three approve", eh.trusteesAttesting(rec([yes("t1"), yes("t2"), { trustee: "t3", approve: false }]), manifest, "aa"), 2);
+  check("a trustee listed twice counts once", eh.trusteesAttesting(rec([yes("t1"), yes("t1")]), manifest, "aa"), 1);
+  check("...and not at all when one of the entries rejects", eh.trusteesAttesting(rec([yes("t1"), { trustee: "t1", approve: false }]), manifest, "aa"), 0);
+  check("an outsider does not count", eh.trusteesAttesting(rec([yes("t9"), yes("t2")]), manifest, "aa"), 1);
+  check("approvals of another tally do not count", eh.trusteesAttesting(rec([yes("t1"), yes("t2")], "bb"), manifest, "aa"), 0);
+  check("no record: none", eh.trusteesAttesting(null, manifest, "aa"), 0);
+});
 
 group("what a voter is shown is what the signature covers (election-hash.js ballotText)", () => {
   // The manifest is hashed and the choice signed against that hash, as a
@@ -815,6 +853,86 @@ await group("reading a site host (provenance.js siteHostState)", async () => {
   let refused = null;
   try { await siteHostState("https://icp-api.io", id, {}); } catch (e) { refused = e.message; }
   check("no git canister named is refused, not defaulted", refused, "no git canister to read the site host against");
+});
+
+await group("the vendored core knows where an answer's bytes end (core 1.8.0)", async () => {
+  // A floor under the copy, as the H0 check above is: a core before 1.8.0
+  // read an answer cut short, or one with bytes after it, as something.
+  const id = config.pollCanisterId || "umobs-yiaaa-aaaab-agyrq-cai";
+  const whole = cbor.encode({ certificate: new Uint8Array([0xa0]) });
+  const answer = (bytes) => async () => new Response(bytes, { status: 200 });
+  const c1 = async (bytes) => {
+    const r = await canisterState("https://icp-api.io", id, { fetch: answer(bytes) });
+    return [r.certified, r.checks.find((c) => c.id === "C1")?.detail ?? ""];
+  };
+  const [okAfter, after] = await c1(concat(whole, new Uint8Array([0])));
+  check("bytes after the answer: not certified", okAfter, false);
+  check("...and refused for that", /1 bytes follow the value/.test(after), true);
+  // The codecs here that the core also holds, held to the core's through
+  // the one thing it shows of them: the read_state request it writes, read
+  // back with this tree's CBOR and compared with this tree's principal.
+  let sent = null;
+  await canisterState("https://icp-api.io", id, { fetch: async (u, init) => { sent = init.body; return new Response("no", { status: 503 }); } });
+  const paths = cbor.decode(sent).get("content").get("paths");
+  check("the core's request reads back here, and names the canister as principal.js does",
+    paths.map((p) => p.map(toHex)),
+    ["module_hash", "controllers"].map((leaf) => [toHex(utf8("canister")), toHex(principalToBytes(id)), toHex(utf8(leaf))]));
+  const [okShort, short] = await c1(whole.subarray(0, whole.length - 1));
+  check("an answer cut short: not certified", okShort, false);
+  check("...and refused for that", /truncated/.test(short), true);
+});
+
+await group("reading a registry record (provenance.js registryRecord)", async () => {
+  // An endpoint that answers eth_chainId with `chain` and eth_call with
+  // `ret`, in place of the global fetch for one read.
+  const asked = [];
+  const read = async (rpcUrl, ret, chain, chainId = 11155111) => {
+    const real = globalThis.fetch;
+    globalThis.fetch = async (_u, init) => {
+      const { method } = JSON.parse(init.body);
+      asked.push(method);
+      return new Response(JSON.stringify({ jsonrpc: "2.0", id: 1, result: method === "eth_chainId" ? chain : ret }), { status: 200 });
+    };
+    try { return await registryRecord(rpcUrl, "0x" + "1".repeat(40), "ic-vote#site", chainId); } catch (e) { return e.message; } finally { globalThis.fetch = real; }
+  };
+  const word = (h, left) => (left ? h.padEnd(64, "0") : h.padStart(64, "0"));
+  const good = "0x" + word("AB".repeat(20), true) + "CD".repeat(32) + word("5f", false);
+  const sepolia = "0xaa36a7";
+  const r = await read("https://rpc.one.example", good, sepolia);
+  check("a record: commit, hash and time, lower-cased", [r.commit, r.bundleHash, String(r.updatedAt)], ["ab".repeat(20), "cd".repeat(32), "95"]);
+  await read("https://rpc.one.example", good, sepolia);
+  check("the chain is asked once per endpoint", asked.filter((m) => m === "eth_chainId").length, 1);
+  check("never written: null", await read("https://rpc.one.example", "0x" + "0".repeat(192), sepolia), null);
+  check("an endpoint on another chain is not read", await read("https://rpc.two.example", good, "0x1"), "the RPC endpoint is on chain 1, not 11155111");
+  check("a chain id that is not hex is no chain's", await read("https://rpc.three.example", good, "11155111"), "the RPC endpoint is on chain NaN, not 11155111");
+  const not = "registry get() did not return three ABI words";
+  check("no contract (0x) is not a record", await read("https://rpc.one.example", "0x", sepolia), not);
+  check("a word more is refused", await read("https://rpc.one.example", good + "0".repeat(64), sepolia), not);
+  check("no 0x is refused", await read("https://rpc.one.example", good.slice(2), sepolia), not);
+  check("not hex is refused", await read("https://rpc.one.example", "0x" + "zz".repeat(96), sepolia), not);
+  check("a bytes20 that overflows its word is refused",
+    await read("https://rpc.one.example", "0x" + "ab".repeat(21).padEnd(64, "0") + "cd".repeat(32) + word("5f", false), sepolia),
+    "registry get() returned a commit that overflows bytes20");
+  check("a uint64 that overflows its word is refused",
+    await read("https://rpc.one.example", "0x" + word("ab".repeat(20), true) + "cd".repeat(32) + word("1" + "0".repeat(16), false), sepolia),
+    "registry get() returned a time that overflows uint64");
+});
+
+group("the page does not call unauthenticated answers checked", () => {
+  // The receipt and the board come from answers whose certificates nothing
+  // verifies (docs/V0_STATUS.md, "Stubbed"). Until something does, the text
+  // beside each must say so; these fail when the wording is dropped, and
+  // are to be replaced by the check itself when the page makes it.
+  const page = readFileSync(new URL("../site/index.html", import.meta.url), "utf8").replace(/\s+/g, " ");
+  const app = readFileSync(new URL("../site/app.js", import.meta.url), "utf8");
+  const receipt = page.slice(page.indexOf('id="receipt"'), page.indexOf('id="board-block"'));
+  check("the receipt says the IC's signature on it is not checked",
+    /does <strong>not<\/strong> check the IC's signature on that answer/.test(receipt), true);
+  const board = page.slice(page.indexOf('id="board-block"'));
+  check("the board says the log is not checked against a certificate",
+    /does not check it against the IC's certificate/.test(board), true);
+  check("the Merkle root is labelled as compared with nothing",
+    app.includes('"Merkle root from witness (not checked against a certificate)"'), true);
 });
 
 group("development overrides only on a local page (config.js)", () => {

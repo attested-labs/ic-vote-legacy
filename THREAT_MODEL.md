@@ -256,7 +256,10 @@ the answer: the one script by the hash the page pins it with, the one
 inline style by its hash, connections to the page's origin, the IC's API
 and the registry's RPC endpoint, nothing else, and no framing by another
 page. A script added to the honest page in transit is then not run, and
-one that ran could send the key only to those hosts. This is for the
+one that ran could fetch only from those hosts; that does not keep the key
+in, since the IC's API relays a call to any canister, an attacker's among
+them, and the policy does not stop a navigation to another address with
+the key in it. This is for the
 party that adds to the page and leaves the rest: a proxy on the voter's
 own machine that rewrites pages (2.2), which injects from the page's own
 origin. Whoever rewrites the page can drop the header too, and the gateway
