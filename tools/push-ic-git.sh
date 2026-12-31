@@ -177,12 +177,22 @@ git -C "$out" add -A
 if git -C "$out" fetch -q "$origin/$repo.git" main 2>/dev/null; then
   git -C "$out" reset -q --soft FETCH_HEAD
 fi
-if git -C "$out" -c user.name="ic-vote" -c user.email="ic-vote@ic-git.invalid" \
+# Nothing new is read from the index, not from a commit that failed: with
+# HEAD at the remote's tip, an index equal to it is a tree ic-git already
+# holds. A commit that fails for any other reason (a hook, a signing
+# setting in the operator's git config) stops the run with git's own
+# words; read as "nothing new" it left HEAD at the remote's tip, and the
+# run went on to watch the old deploy and end as done.
+if git -C "$out" rev-parse -q --verify HEAD >/dev/null 2>&1 && git -C "$out" diff --cached --quiet; then
+  commit=$(git -C "$out" rev-parse HEAD)
+  echo "nothing new: $commit is already the tip on ic-git; no token needed"
+else
+  git -C "$out" -c user.name="ic-vote" -c user.email="ic-vote@ic-git.invalid" \
     commit -q -m "ic-vote, staged for ic-git
 
 source   ic-vote $src
 poll     $app
-app.wasm sha256 $wasm_sha" >/dev/null 2>&1; then
+app.wasm sha256 $wasm_sha" >/dev/null || { echo "git commit failed in $out; nothing was pushed" >&2; exit 1; }
   commit=$(git -C "$out" rev-parse HEAD)
   echo "new commit      : $commit"
   # Asked for only now: a run that has nothing to push needs no token.
@@ -207,9 +217,6 @@ app.wasm sha256 $wasm_sha" >/dev/null 2>&1; then
     -c gpg.format=ssh -c user.signingkey="$key" \
     push -q --signed "$origin/$repo.git" main
   echo "pushed $commit (signed by $fpr)"
-else
-  commit=$(git -C "$out" rev-parse HEAD)
-  echo "nothing new: $commit is already the tip on ic-git; no token needed"
 fi
 
 say "deploy"
@@ -347,11 +354,16 @@ if [ "$governed" = true ]; then
 fi
 
 say "site"
+# Each of the four below is said where it is found and counted here: the
+# run ends non-zero with any of them, so a chain gated on this script does
+# not go on to the site record for a page that is not served as staged.
+not_served=""
 served=$(curl -sS -A ic-vote-push -D - -o /dev/null "$origin/site/$repo/" 2>/dev/null | sed -n 's/^x-ic-git-commit: *//Ip' | tr -d '\r' || true)
 if [ "$served" = "$commit" ]; then
   echo "serving         : $origin/site/$repo/  (commit $commit)"
 else
   echo "NOT SERVED: /site/$repo/ is ${served:+at $served}${served:-not configured}. Set 'serve as site' to site in the console; the deploy above is done regardless." >&2
+  not_served="NOT SERVED"
 fi
 
 # The page runs at its own origin; at /site/ it only links there. HOME is
@@ -388,6 +400,7 @@ if [ "$network" = ic ]; then
         echo "NO POLICY: $home/ answers with Content-Security-Policy '${got_csp:-none}', not the one staged in site/_headers." >&2
         echo "  The page runs without it; its own check of the served bytes is unchanged. A site host serves" >&2
         echo "  _headers since ic-git v0.3.28 (docs/TENANCY.md, \"Site hosts\")." >&2
+        not_served="${not_served:+$not_served, }NO POLICY"
       fi
     fi
     if [ -n "$home_host" ]; then
@@ -400,6 +413,7 @@ if [ "$network" = ic ]; then
         echo "NOT THIS SITE'S HOST: $home/.well-known/ic-git-site says '${says:-nothing}', not '$repo $commit $git_id'." >&2
         echo "  HOME in site/config.js names another canister than this repo's site host; get_site_host(\"$repo\") names it." >&2
         ballot="$home/ (not this repo's site host)"
+        not_served="${not_served:+$not_served, }NOT THIS SITE'S HOST"
       fi
     fi
   else
@@ -413,6 +427,7 @@ if [ "$network" = ic ]; then
       echo "  ic-git docs/TENANCY.md, \"Custom domains\"; README, \"Its own origin\"." >&2
     fi
     ballot="$home/ (not answering yet)"
+    not_served="${not_served:+$not_served, }NOT AT HOME"
   fi
 fi
 
@@ -427,5 +442,10 @@ echo "so that $repo#site names $commit. Its gas also comes from the payer's gas 
 if [ -n "$unrecorded" ]; then
   echo "" >&2
   echo "FAILED: installed but not recorded; see NOT RECORDED above." >&2
+  exit 1
+fi
+if [ -n "$not_served" ]; then
+  echo "" >&2
+  echo "FAILED: pushed and deployed, but the page is not served as staged ($not_served, above). Publish no site record until it is." >&2
   exit 1
 fi
