@@ -19,6 +19,8 @@ updates:
   # The one workspace: canisters/poll, built from the root Cargo.lock, the
   # input to the module hash an election pins.
   - package-ecosystem: cargo
+    assignees:
+      - DrJesseGlass
     directory: /
     schedule:
       interval: weekly
@@ -56,6 +58,8 @@ updates:
 
   # The workflows' actions: ci.yml and digest-hold-watch.yml run on them.
   - package-ecosystem: github-actions
+    assignees:
+      - DrJesseGlass
     directory: /
     schedule:
       interval: weekly
