@@ -78,7 +78,8 @@ fn add_creator(who: Principal) -> Result<(), VoteError> {
 }
 
 /// Take `who` off the creators' list: a controller anyone, a creator
-/// themselves. The elections `who` created stay theirs.
+/// themselves, unless they are the last one on it. The elections `who`
+/// created stay theirs.
 #[ic_cdk::update]
 fn remove_creator(who: Principal) -> Result<(), VoteError> {
     let caller = msg_caller();
@@ -86,7 +87,8 @@ fn remove_creator(who: Principal) -> Result<(), VoteError> {
     with_mut(|s| s.remove_creator(caller, controller, who))
 }
 
-/// Who may create an election, besides the canister's controllers.
+/// Who may create an election, besides the canister's controllers. The
+/// creators the build names (`creators.txt`) are on it from install.
 #[ic_cdk::query]
 fn list_creators() -> Vec<Principal> {
     STORE.with(|s| s.borrow().creators())
@@ -312,14 +314,28 @@ fn whoami() -> Principal {
 
 // --- lifecycle ------------------------------------------------------------
 
+/// The creators this build names, seated at every install and upgrade
+/// (`Store::seat_creators`). Part of the module, so part of its hash.
+const CREATORS: &str = include_str!("creators.txt");
+
+/// A file that does not parse stops the install: the canister keeps the
+/// module and the state it had.
+fn built_in_creators() -> Vec<Principal> {
+    state::parse_creators(CREATORS).unwrap_or_else(|e| ic_cdk::trap(&e))
+}
+
+/// Takes no argument, and none is read: ic-git installs with an empty one.
 #[ic_cdk::init]
 fn init() {
+    let built_in = built_in_creators();
     STORE.with(|s| {
-        // A new canister has a creators' list, an empty one: only a state
-        // from before the list is given its administrators at an upgrade
-        // (`Store::seed_creators`), and a controller who created elections
-        // here does not become a creator by one.
+        // A new canister has a creators' list holding whom the build
+        // names, and nobody else: only a state from before the list is
+        // given its administrators at an upgrade (`Store::seed_creators`),
+        // and a controller who created elections here does not become a
+        // creator by one.
         s.borrow_mut().creators = Some(Vec::new());
+        s.borrow_mut().seat_creators(&built_in);
         recertify(&s.borrow());
     });
 }
@@ -379,6 +395,8 @@ fn post_upgrade() {
     // A state from before the creators' list: its elections' administrators
     // are its creators (`Store::seed_creators`).
     store.seed_creators();
+    // And the creators this build names, whatever the list held.
+    store.seat_creators(&built_in_creators());
     STORE.with(|s| {
         *s.borrow_mut() = store;
         // Certified data does not survive an upgrade, so republishing it here

@@ -44,6 +44,15 @@ repo: create the repo, create its app canister, set "deploy on push" to
 an SSH key (`ssh-keygen -t ed25519`; paste the `.pub` into the token's
 key field). The one key on this side is that SSH key.
 
+Who may create elections in the poll canister is its creators' list
+(`list_creators`). While the wallet that owns the repo is still a controller
+of the app canister, it can call `add_creator`. Once the canister is
+governed, ic-git is its only controller and makes no such call, so a
+creator is named in `canisters/poll/src/creators.txt` and seated by the
+install of the build that carries the file: the repo's approvers vote it in
+with the code. List at least one creator before governing, or name one in
+the file.
+
 `tools/push-ic-git.sh --repo NAME` does the rest with that token. It
 stages `dist/` with `tools/stage-ic-git.sh`, which holds three things:
 `app.wasm` for the deploy queue; `site/`, rendered for this deployment;

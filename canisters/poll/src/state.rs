@@ -133,8 +133,38 @@ pub struct Store {
     pub creators: Option<Vec<Principal>>,
 }
 
-/// How many principals the creators' list holds.
+/// How many principals `add_creator` fills the creators' list to, and how
+/// many a build may name (`parse_creators`). The build's are seated whatever
+/// the list holds (`Store::seat_creators`), each such build being one its
+/// controller chose to install.
 pub const MAX_CREATORS: usize = 256;
+
+/// The creators a build names (`creators.txt`, read in `lib.rs`): one
+/// principal in text form per line, with blank lines and `#` lines ignored.
+/// Sorted, each once. An entry that is no principal, the anonymous one, or
+/// more than `MAX_CREATORS` of them is an error, and the install that asked
+/// stops on it rather than seat a list its author did not write.
+pub fn parse_creators(text: &str) -> Result<Vec<Principal>, String> {
+    let mut out = Vec::new();
+    for (n, line) in text.lines().enumerate() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let who = Principal::from_text(line)
+            .map_err(|e| format!("creators.txt line {}: `{line}` is not a principal ({e})", n + 1))?;
+        if who == Principal::anonymous() {
+            return Err(format!("creators.txt line {}: the anonymous principal cannot create an election", n + 1));
+        }
+        out.push(who);
+    }
+    out.sort();
+    out.dedup();
+    if out.len() > MAX_CREATORS {
+        return Err(format!("creators.txt names {} creators; at most {MAX_CREATORS}", out.len()));
+    }
+    Ok(out)
+}
 
 /// The most bytes of views one page of elections carries (`Store::page`),
 /// but that a page carries one view whatever its size: half of what a
@@ -494,6 +524,12 @@ impl Store {
     /// Take `who` off the creators' list: a controller may take anyone
     /// off, a creator only themselves, so one creator cannot shut the
     /// others out. The elections `who` created stay theirs to administer.
+    ///
+    /// The last creator does not leave: with the list empty nobody but a
+    /// controller can fill it, and a governed canister has no controller
+    /// who makes calls, so it would take a vote on a new build to get the
+    /// next election (`seat_creators`). They list a successor first. A
+    /// controller may still empty the list, being able to fill it again.
     pub fn remove_creator(&mut self, caller: Principal, controller: bool, who: Principal) -> Result<(), VoteError> {
         reject_anonymous(caller)?;
         if !controller && caller != who {
@@ -501,6 +537,11 @@ impl Store {
         }
         let list = self.creators.get_or_insert_with(Vec::new);
         if let Ok(at) = list.binary_search(&who) {
+            if !controller && list.len() == 1 {
+                return Err(VoteError::InvalidInput(
+                    "the last creator cannot leave the list: add another creator first".into(),
+                ));
+            }
             list.remove(at);
         }
         Ok(())
@@ -517,6 +558,26 @@ impl Store {
             admins.dedup();
             admins.truncate(MAX_CREATORS);
             self.creators = Some(admins);
+        }
+    }
+
+    /// Put the creators the build names on the list, at every install and
+    /// upgrade (`lib.rs`), after `seed_creators` at an upgrade. This is the
+    /// way to a first creator that needs no call: a canister whose only
+    /// controller is ic-git is installed with an empty argument and never
+    /// called by it, and `add_creator` refuses everyone while the list is
+    /// empty. Who is named is decided where the code is: by whoever
+    /// approves the build, and by nobody who merely calls first.
+    ///
+    /// Adds only. A creator taken off the list and still named by the
+    /// build is back at the next upgrade; one the build stops naming stays
+    /// until taken off.
+    pub fn seat_creators(&mut self, built_in: &[Principal]) {
+        let list = self.creators.get_or_insert_with(Vec::new);
+        for who in built_in {
+            if let Err(at) = list.binary_search(who) {
+                list.insert(at, *who);
+            }
         }
     }
 
@@ -1404,7 +1465,17 @@ mod tests {
         assert_eq!(s.remove_creator(p(1), false, p(2)), Err(VoteError::NotController));
         s.remove_creator(p(1), false, p(1)).unwrap();
         assert_eq!(s.create_by(p(1), false, 0, spec()), Err(VoteError::NotCreator));
-        s.remove_creator(p(9), true, p(2)).unwrap();
+        // The last creator stays until there is another, or a controller
+        // takes them off.
+        assert!(matches!(s.remove_creator(p(2), false, p(2)), Err(VoteError::InvalidInput(_))));
+        assert_eq!(s.creators(), vec![p(2)]);
+        s.remove_creator(p(1), false, p(1)).unwrap();
+        assert_eq!(s.creators(), vec![p(2)], "someone not listed leaving changes nothing");
+        s.add_creator(p(2), false, p(3)).unwrap();
+        s.remove_creator(p(2), false, p(2)).unwrap();
+        assert_eq!(s.creators(), vec![p(3)], "with a successor listed, they leave");
+        assert!(matches!(s.remove_creator(p(3), false, p(3)), Err(VoteError::InvalidInput(_))));
+        s.remove_creator(p(9), true, p(3)).unwrap();
         assert!(s.creators().is_empty());
         assert_eq!(s.elections.len(), 2);
 
@@ -1415,7 +1486,8 @@ mod tests {
     }
 
     /// A state from before the list: its elections' administrators are
-    /// its creators, once. A list emptied since stays empty.
+    /// its creators, once. Emptied since, the list is not seeded from them
+    /// again (the build's own creators are another matter: `seat_creators`).
     #[test]
     fn a_state_without_a_creators_list_is_given_its_administrators() {
         let hex: String = include_str!("fixtures/state_v3_multisig_0_1.hex").split_whitespace().collect();
@@ -1426,8 +1498,11 @@ mod tests {
         s.seed_creators();
         assert!(s.may_create(&admin, false));
         assert!(s.creators().windows(2).all(|w| w[0] < w[1]));
-        s.remove_creator(admin, false, admin).unwrap();
+        // A controller takes the administrator off (the administrator
+        // alone could not, being the last).
+        s.remove_creator(p(9), true, admin).unwrap();
         let left = s.creators();
+        assert!(!left.contains(&admin));
         s.seed_creators();
         assert_eq!(s.creators(), left, "seeded once");
 
@@ -1444,6 +1519,102 @@ mod tests {
         assert_eq!((v, before.next_id, before.elections.len()), (3, s.next_id, s.elections.len()));
         let (_, back): (u32, Store) = candid::decode_args(&bytes).unwrap();
         assert_eq!(back.creators, s.creators);
+    }
+
+    /// The way to a first creator that needs no call: the build names
+    /// them. Nobody else gets there, whoever calls first.
+    #[test]
+    fn a_build_seats_the_creators_it_names() {
+        let spec = || NewElection { title: "t".into(), question: "q".into(), options: vec!["a".into(), "b".into()] };
+        // A new canister as ic-git installs one: an empty argument, no
+        // controller who calls. With a build that names nobody, nobody
+        // can create or list, the first caller included.
+        let mut s = Store { creators: Some(Vec::new()), ..Store::default() };
+        s.seat_creators(&[]);
+        assert_eq!(s.creators, Some(Vec::new()));
+        assert_eq!(s.add_creator(p(1), false, p(1)), Err(VoteError::NotCreator));
+        assert_eq!(s.create_by(p(1), false, 0, spec()), Err(VoteError::NotCreator));
+
+        // The same canister on a build that names p(2) and p(4).
+        s.seat_creators(&[p(2), p(4)]);
+        assert_eq!(s.creators(), vec![p(2), p(4)]);
+        assert_eq!(s.create_by(p(1), false, 0, spec()), Err(VoteError::NotCreator));
+        assert!(s.create_by(p(2), false, 0, spec()).is_ok());
+        s.add_creator(p(2), false, p(3)).unwrap();
+
+        // An upgrade to the same build: what is stored, read back, and the
+        // build's creators seated again. Nobody twice, nobody taken off.
+        let bytes = candid::encode_args((3u32, &s)).unwrap();
+        let (_, mut up): (u32, Store) = candid::decode_args(&bytes).unwrap();
+        up.seed_creators();
+        up.seat_creators(&[p(2), p(4)]);
+        assert_eq!(up.creators(), vec![p(2), p(3), p(4)]);
+        assert_eq!(up.elections.len(), 1);
+
+        // An upgrade to a build that names another: added, and the one it
+        // no longer names stays until taken off.
+        up.seat_creators(&[p(5)]);
+        assert_eq!(up.creators(), vec![p(2), p(3), p(4), p(5)]);
+
+        // A list emptied (by a controller, or stored empty by the module
+        // before this one) is filled at the next upgrade.
+        let mut emptied = Store { creators: Some(Vec::new()), ..Store::default() };
+        emptied.seed_creators();
+        emptied.seat_creators(&[p(2)]);
+        assert_eq!(emptied.creators(), vec![p(2)]);
+
+        // The build's are seated whatever the list holds.
+        let mut full = Store::default();
+        for n in 0..MAX_CREATORS {
+            full.add_creator(p(9), true, Principal::from_slice(&[7, (n >> 8) as u8, n as u8])).unwrap();
+        }
+        full.seat_creators(&[p(2)]);
+        assert!(full.may_create(&p(2), false));
+        assert!(full.creators().windows(2).all(|w| w[0] < w[1]));
+    }
+
+    /// A state the module before this one wrote, upgraded to a build that
+    /// names a creator: its administrators are seeded as before, and the
+    /// build's creator joins them.
+    #[test]
+    fn a_stored_state_takes_the_builds_creators_at_upgrade() {
+        let hex: String = include_str!("fixtures/state_v3_multisig_0_1.hex").split_whitespace().collect();
+        let (_, mut s): (u32, Store) = candid::decode_args(&hex::decode(hex).unwrap()).unwrap();
+        let admin = s.elections[0].admin;
+        s.seed_creators();
+        let seeded = s.creators();
+        s.seat_creators(&[]);
+        assert_eq!(s.creators(), seeded, "a build that names nobody changes nothing");
+        s.seat_creators(&[p(77)]);
+        assert!(s.may_create(&admin, false) && s.may_create(&p(77), false));
+        assert_eq!(s.creators().len(), seeded.len() + 1);
+        assert!(s.creators().windows(2).all(|w| w[0] < w[1]));
+        // Everything else is as it was stored.
+        assert_eq!(s.elections[0].phase, Phase::Open);
+    }
+
+    #[test]
+    fn the_creators_file_is_read_strictly() {
+        let a = p(2).to_text();
+        let b = p(1).to_text();
+        assert_eq!(parse_creators(""), Ok(vec![]));
+        assert_eq!(parse_creators("# nobody\n\n   \n"), Ok(vec![]));
+        assert_eq!(
+            parse_creators(&format!("# two, one of them twice\n{a}\n  {b}  \r\n{a}\n")),
+            Ok(vec![p(1), p(2)]),
+            "sorted, each once"
+        );
+        assert!(parse_creators("not-a-principal").unwrap_err().contains("line 1"));
+        assert!(parse_creators(&format!("{a}\n{a} # trailing words")).unwrap_err().contains("line 2"));
+        assert!(parse_creators(&Principal::anonymous().to_text()).unwrap_err().contains("anonymous"));
+        let many: String = (0..=MAX_CREATORS)
+            .map(|n| Principal::from_slice(&[7, (n >> 8) as u8, n as u8]).to_text() + "\n")
+            .collect();
+        assert!(parse_creators(&many).unwrap_err().contains("at most"));
+
+        // The file this build carries parses, so the install that reads it
+        // does not stop on it.
+        assert!(parse_creators(include_str!("creators.txt")).is_ok());
     }
 
     #[test]

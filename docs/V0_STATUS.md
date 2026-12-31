@@ -60,6 +60,7 @@ build, ic-git under its governor and running the `ic-git#canister` build.
 |---|---|---|
 | Election lifecycle, roll, one-ballot-per-credential | `canisters/poll/src/state.rs` | 50 unit tests |
 | Trustee K-of-N gate on opening and closing (the `ic-multisig` crate, shared with ic-git) | `state.rs::set_trustees`, `approve`, `open`, `close` | `opening_waits_for_k_trustees_to_approve_the_manifest`, `closing_waits_for_trustees_to_attest_the_count`; check H in `tools/verify-election.mjs`; 4 tamper cases |
+| Who may create an election: the canister's controllers and its creators' list. The build names creators (`src/creators.txt`, empty in this repository) and seats them at every install and upgrade, which is how a canister whose only controller is ic-git gets its first; the last creator cannot take themselves off | `state.rs::create_by`, `add_creator`, `remove_creator`, `seat_creators`, `parse_creators` | `only_a_creator_or_a_controller_creates_an_election`, `a_build_seats_the_creators_it_names`, `a_stored_state_takes_the_builds_creators_at_upgrade`, `the_creators_file_is_read_strictly` |
 | Domain-separated, length-prefixed hash rules | `canisters/poll/src/hashing.rs` | property tests over every tree shape |
 | Manifest freezing (question, options, roll, pin, trustees) at open | `state.rs::open` | `roll_and_pin_are_frozen_once_open`, `manifest_is_readable_in_draft_and_is_what_open_freezes` |
 | Hash-chained public ballot log + voter receipt | `state.rs::cast` | `log_chain_is_recomputable_from_the_published_log` |
