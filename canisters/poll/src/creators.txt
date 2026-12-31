@@ -1,0 +1,18 @@
+# The creators this build seats: principals who may create elections in a
+# poll canister running it, besides the canister's controllers.
+#
+# One principal per line, in text form. Blank lines and lines starting with
+# `#` are ignored. Every principal listed is put on the canister's creators'
+# list (`list_creators`) each time this build is installed or upgraded to;
+# nobody already on the list is taken off it.
+#
+# Why a file in the build: a poll canister governed through ic-git has ic-git
+# as its only controller, ic-git installs with an empty argument and makes no
+# other call, and no principal can list themselves. So the first creator of
+# such a canister, and a replacement for one who lost their key, is named
+# here and installed by the same vote that installs the code. A canister
+# with a controller who can make calls does not need this file: that
+# controller calls `add_creator`.
+#
+# The file is part of the module, so a line here changes the module hash
+# (and the `<repo>#app` record with it). Empty in this repository.

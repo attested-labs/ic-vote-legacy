@@ -5,6 +5,14 @@
 // DOM, and the ballot's enabled state is derived from that verdict rather than
 // set alongside it. A layout where the ballot is present and later disabled
 // has a window in which it is present and enabled.
+//
+// The same holds between elections. Which one is on screen, its verdict and
+// the form that verdict enables are kept by lib/selection.js, behind one
+// token: picking an election empties the verdict panel and the ballot at
+// once, only the check of the election picked last draws them again, and a
+// cast is admitted only on the ticket its form was drawn with. Nothing here
+// reads "the current election" after an await and takes it for the one it
+// started with.
 
 import { configFromURL, isLocal, movedTo, pageURL, servingHost } from "./config.js";
 import { Agent, Ed25519Identity } from "./lib/agent.js";
@@ -12,6 +20,7 @@ import { toHex, fromHex } from "./lib/sha256.js";
 import * as prov from "./lib/provenance.js";
 import * as eh from "./lib/election-hash.js";
 import { allElections, computeVerdict, firstView, GREEN, YELLOW, RED } from "./lib/verifier.js";
+import { newSelection } from "./lib/selection.js";
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, props = {}, children = []) => {
@@ -29,11 +38,10 @@ const state = {
   identity: null,
   identityWarning: null,
   elections: [],
-  current: null, // { view, manifest, roll, log, head, board }
-  verdict: null,
-  acknowledged: false,
-  // Monotonic token for in-flight election loads; see selectElection.
-  loadSeq: 0,
+  // The election on screen, its verdict and its ballot (lib/selection.js).
+  sel: null,
+  // The election list's buttons, held still while a ballot is on its way.
+  listButtons: [],
 };
 
 // --- boot -----------------------------------------------------------------
@@ -64,6 +72,7 @@ async function boot() {
 
   state.agent = new Agent({ host: state.config.host, canisterId: state.config.pollCanisterId });
   state.identity = await loadOrCreateIdentity();
+  state.sel = newSelection(state.identity.principalText);
 
   try {
     state.elections = await allElections((from, limit) =>
@@ -123,11 +132,37 @@ async function loadOrCreateIdentity() {
 
 async function selectElection(id) {
   // Everything below awaits, and the voter can click another election while
-  // any of it is in flight. The sequence token makes the last click win:
-  // stale flows compute into locals and then discard themselves, so
-  // state.current is only ever a fully-built object for the latest selection
-  // -- board included, which is what keeps renderBoard's dereferences safe.
-  const seq = ++state.loadSeq;
+  // any of it is in flight. The pick is made, and the screen emptied of the
+  // election before it, in this one step before the first await; from here
+  // each result is offered to the selection under this pick's token, and one
+  // that arrives after a later pick is refused there and draws nothing.
+  const token = state.sel.select(id);
+  // A ballot is on its way: its receipt, or its refusal, belongs on the
+  // ballot it was cast from (the list's buttons are disabled meanwhile).
+  if (token === null) return;
+  renderSelecting();
+  try {
+    const current = await loadElection(id);
+    if (!state.sel.loaded(token, current)) return;
+    renderElection(current);
+    renderBoard(current);
+    renderBallot();
+
+    const verdict = await verifyProvenance(current);
+    if (!state.sel.checked(token, verdict)) return;
+    renderVerdict(verdict);
+    renderBallot();
+  } catch (e) {
+    if (!state.sel.holds(token)) return;
+    // No verdict was reached, so the selection holds none and enables no
+    // ballot; say why instead of leaving the page at CHECKING.
+    renderVerdict({ verdict: RED, checks: [], warnings: [], ballot: "blocked" },
+      `This election could not be loaded: ${e.message}. Nothing has been verified.`);
+    showGate("There is no ballot, because this election could not be loaded.");
+  }
+}
+
+async function loadElection(id) {
   const anon = new Agent({ host: state.config.host, canisterId: state.config.pollCanisterId });
   const view = unwrap(await anon.query("get_election", [["nat64", id]]));
   const head = unwrap(await anon.query("certified_head", [["nat64", id]]));
@@ -164,14 +199,7 @@ async function selectElection(id) {
       canisterId: state.config.pollCanisterId,
     });
   }
-
-  if (seq !== state.loadSeq) return;
-  state.current = current;
-  state.acknowledged = false;
-  renderElection();
-  if (current.board) renderBoard();
-
-  await verifyProvenance(seq);
+  return current;
 }
 
 async function pageAll(agent, method, id, pageSize) {
@@ -218,8 +246,11 @@ function describeError(err) {
 
 // --- provenance -----------------------------------------------------------
 
-async function verifyProvenance(seq = state.loadSeq) {
-  const pin = state.current?.manifest?.pin ?? null;
+/// The verdict on this page for the election `current`, whose pin it is
+/// checked against. Returned, not drawn: whether it is still the election
+/// on screen is the selection's to say (selectElection).
+async function verifyProvenance(current) {
+  const pin = current.manifest?.pin ?? null;
   const cfg = state.config;
 
   // The registry: the site record, the build ic-git installed in the poll
@@ -298,12 +329,7 @@ async function verifyProvenance(seq = state.loadSeq) {
   // warning it should have raised. Only a certified hash is worth remembering.
   if (site?.certified && site.moduleHash) localStorage.setItem(LAST_MODULE_HASH_KEY, site.moduleHash);
 
-  // A newer election was selected while the reads above were in flight; its
-  // own verifyProvenance owns the verdict panel now.
-  if (seq !== state.loadSeq) return;
-  state.verdict = verdict;
-  renderVerdict(verdict);
-  renderBallot();
+  return verdict;
 }
 
 /// Runs a reader and turns a throw into `{ error }` rather than letting it
@@ -319,6 +345,42 @@ async function attempt(fn) {
 }
 
 // --- rendering ------------------------------------------------------------
+
+/// An election was picked, this instant: nothing of the one before it stays
+/// on screen to be read, or pressed, as the new one's. The verdict panel is
+/// back to CHECKING, the ballot is gone, and so are the facts and the board,
+/// until the new election's own arrive.
+function renderSelecting() {
+  const badge = $("verdict-badge");
+  badge.className = "badge pending";
+  badge.textContent = "CHECKING";
+  $("verdict-summary").textContent = "Checking this page against the release this election pins...";
+  $("verdict-checks").replaceChildren();
+  $("verdict-warnings").replaceChildren();
+
+  $("election").classList.remove("hidden");
+  $("election-title").textContent = "Loading the election...";
+  $("election-question").textContent = "";
+  $("election-facts").replaceChildren();
+  $("identity-status").textContent = "";
+  clearBoard("");
+  renderBallot();
+}
+
+function showGate(text) {
+  $("ballot-gate").replaceChildren(el("div", { className: "blocked", textContent: text }));
+}
+
+function clearBoard(text) {
+  $("board").replaceChildren(...(text ? [el("div", { className: "caveat", textContent: text })] : []));
+  const button = $("export");
+  button.disabled = true;
+  button.onclick = null;
+}
+
+function setListDisabled(disabled) {
+  for (const b of state.listButtons) b.disabled = disabled;
+}
 
 function renderVerdict(verdict, overrideSummary) {
   const badge = $("verdict-badge");
@@ -358,28 +420,25 @@ function renderVerdict(verdict, overrideSummary) {
 function renderElectionList() {
   if (state.elections.length <= 1) return;
   $("elections").classList.remove("hidden");
-  $("election-list").replaceChildren(
-    ...state.elections.map((e) =>
-      el("li", {}, [
-        el("button", {
-          type: "button",
-          onclick: () => selectElection(e.id),
-        }, [
-          el("div", { textContent: e.title }),
-          el("div", {
-            className: "meta",
-            textContent: `${phaseName(e.phase)} - ${e.ballot_count}/${e.roll_size} voted`,
-          }),
-        ]),
-      ])
-    )
+  state.listButtons = state.elections.map((e) =>
+    el("button", {
+      type: "button",
+      onclick: () => selectElection(e.id),
+    }, [
+      el("div", { textContent: e.title }),
+      el("div", {
+        className: "meta",
+        textContent: `${phaseName(e.phase)} - ${e.ballot_count}/${e.roll_size} voted`,
+      }),
+    ])
   );
+  $("election-list").replaceChildren(...state.listButtons.map((b) => el("li", {}, [b])));
 }
 
 const phaseName = (phase) => Object.keys(phase)[0];
 
-function renderElection() {
-  const { view, manifest, head } = state.current;
+function renderElection(current) {
+  const { view, manifest, head } = current;
   $("election").classList.remove("hidden");
   // The manifest's text, which the hash covers (election-hash.js, ballotText).
   const shown = eh.ballotText(view, manifest);
@@ -411,8 +470,8 @@ function renderElection() {
   );
 
   $("identity-principal").textContent = state.identity.principalText;
-  const onRoll = state.current.roll.includes(state.identity.principalText);
-  const voted = state.current.log.some((b) => b.voter === state.identity.principalText);
+  const onRoll = current.roll.includes(state.identity.principalText);
+  const voted = current.log.some((b) => b.voter === state.identity.principalText);
   const status = voted
     ? "You have already voted in this election."
     : onRoll
@@ -423,37 +482,36 @@ function renderElection() {
     : status;
 }
 
+/// Draws the ballot the selection allows now, and nothing it does not: no
+/// option exists in the DOM until the check of the election on screen has
+/// ended, and the form is enabled only when the selection issued a ticket.
+/// The ticket goes to onCast with the form it was drawn beside.
 function renderBallot() {
-  const { view, manifest } = state.current ?? {};
   const form = $("ballot");
   const gate = $("ballot-gate");
-  if (!view || !manifest) {
-    gate.replaceChildren(el("div", { className: "blocked", textContent: "This election has not opened yet." }));
-    form.replaceChildren();
-    return;
-  }
+  const b = state.sel.ballot();
 
-  const v = state.verdict ?? { ballot: "blocked" };
-  const open = "Open" in view.phase;
-  const alreadyVoted = state.current.log.some((b) => b.voter === state.identity.principalText);
-
-  if (!open) {
-    gate.replaceChildren(
-      el("div", { className: "blocked", textContent: `Voting is ${phaseName(view.phase)}.` })
-    );
-  } else if (v.ballot === "blocked") {
+  if (b.gate === "loading" || b.gate === "checking") {
+    showGate("The ballot appears once this page has been checked against this election.");
+  } else if (b.gate === "unopened") {
+    showGate("This election has not opened yet.");
+  } else if (b.gate === "phase") {
+    showGate(`Voting is ${b.phase}.`);
+  } else if (b.gate === "blocked") {
     // THREAT_MODEL.md 4: a RED verdict during an open voting window is an
     // incident, not a warning banner.
-    gate.replaceChildren(
-      el("div", {
-        className: "blocked",
-        textContent:
-          "The ballot is disabled because this page failed a provenance check. " +
-          "This is not a warning to click past: report it to the election administrator.",
-      })
+    showGate(
+      "The ballot is disabled because this page failed a provenance check. " +
+      "This is not a warning to click past: report it to the election administrator."
     );
-  } else if (v.ballot === "requires-acknowledgement" && !state.acknowledged) {
-    const box = el("input", { type: "checkbox", onchange: (e) => { state.acknowledged = e.target.checked; renderBallot(); } });
+  } else if (b.gate === "acknowledge") {
+    // For the pick this box was drawn under, and no other.
+    const box = el("input", {
+      type: "checkbox",
+      onchange: (e) => {
+        if (state.sel.acknowledge(b.token, e.target.checked)) renderBallot();
+      },
+    });
     gate.replaceChildren(
       el("div", { className: "acknowledge" }, [
         el("label", {}, [
@@ -470,14 +528,18 @@ function renderBallot() {
     gate.replaceChildren();
   }
 
-  const votable = open && !alreadyVoted &&
-    (v.ballot === "allowed" || (v.ballot === "requires-acknowledgement" && state.acknowledged));
+  if (!b.options) {
+    form.replaceChildren();
+    form.onsubmit = (event) => event.preventDefault();
+    return;
+  }
 
+  const votable = b.ticket !== null;
   const fieldset = el("fieldset", { disabled: !votable });
   // The options in the manifest's order: the choice is signed as a number
   // against the manifest's hash, so the text beside each number must be the
   // manifest's (election-hash.js, ballotText).
-  eh.ballotText(view, manifest).options.forEach((option, i) => {
+  b.options.forEach((option, i) => {
     fieldset.append(
       el("label", {}, [
         el("input", { type: "radio", name: "choice", value: String(i) }),
@@ -487,31 +549,42 @@ function renderBallot() {
   });
   const submit = el("button", { type: "submit", textContent: "Cast ballot", disabled: !votable });
   form.replaceChildren(fieldset, submit);
-  form.onsubmit = onCast;
+  form.onsubmit = (event) => onCast(event, b.ticket);
 }
 
-async function onCast(event) {
+async function onCast(event, ticket) {
   event.preventDefault();
   const chosen = event.target.querySelector('input[name="choice"]:checked');
   if (!chosen) return;
   const button = event.target.querySelector('button[type="submit"]');
+  // The one place a cast is admitted: on the ticket this form was drawn
+  // with, if it is still the form on screen. Everything signed and sent
+  // below comes from `order`; the selection is not read again.
+  let order;
+  try {
+    order = state.sel.begin(ticket, Number(chosen.value));
+  } catch (e) {
+    showGate(e.message);
+    return;
+  }
   button.disabled = true;
   button.textContent = "Casting...";
+  setListDisabled(true);
+  let failure = null;
   try {
-    const choice = Number(chosen.value);
     // Five minutes, matching the ingress-envelope lifetime this signature
     // replaced: a harvested ballot signature must die about as fast as the
     // captured envelope would have (THREAT_MODEL.md 2.7). The canister
     // refuses anything past its expiry or minted with a longer TTL.
     const sigExpiresAt = BigInt(Date.now()) * 1_000_000n + 5n * 60n * 1_000_000_000n;
     // The credential signature covers the manifest hash THIS CLIENT computed
-    // (board.manifestHash), not the canister's copy: the voter signs the
-    // election they verified, so a canister lying about the manifest cannot
-    // collect a signature that endorses the lie.
+    // (board.manifestHash, carried by the ticket), not the canister's copy:
+    // the voter signs the election they verified, so a canister lying about
+    // the manifest cannot collect a signature that endorses the lie.
     const message = eh.ballotSigMessage(
       state.config.pollCanisterId,
-      state.current.board.manifestHash,
-      choice,
+      order.manifestHash,
+      order.choice,
       sigExpiresAt
     );
     const sig = await state.identity.signMessage(message);
@@ -526,10 +599,9 @@ async function onCast(event) {
       canisterId: state.config.pollCanisterId,
       identity: transport,
     });
-    const shown = eh.ballotText(state.current.view, state.current.manifest);
     const { value } = await submitting.call("cast", [
-      ["nat64", shown.id],
-      ["nat32", choice],
+      ["nat64", order.electionId],
+      ["nat32", order.choice],
       ["blob", state.identity.der],
       ["blob", sig],
       ["nat64", sigExpiresAt],
@@ -538,24 +610,44 @@ async function onCast(event) {
     // signature nothing checked: what the gateway relayed. The text beside
     // the receipt (index.html) says so.
     const receipt = unwrap(value);
-    $("receipt").classList.remove("hidden");
-    $("receipt-body").textContent = [
+    const lines = [
       `election   ${receipt.election_id}`,
       `voter      ${receipt.voter}`,
-      `choice     ${shown.options[receipt.choice]} (#${receipt.choice})`,
+      `choice     ${order.options[receipt.choice]} (#${receipt.choice})`,
       `sequence   ${receipt.seq}`,
       `entry hash ${receipt.entry_hash}`,
-    ].join("\n");
-    await selectElection(shown.id);
+    ];
+    if (String(receipt.election_id) !== String(order.electionId) || Number(receipt.choice) !== order.choice) {
+      lines.unshift(
+        `This receipt is not for the ballot this page sent (election ${order.electionId}, ` +
+        `option #${order.choice}). Report it to the election administrator.`
+      );
+    }
+    $("receipt").classList.remove("hidden");
+    $("receipt-body").textContent = lines.join("\n");
   } catch (e) {
+    failure = e.message;
+  } finally {
+    state.sel.end();
+    setListDisabled(false);
+  }
+  if (failure === null) {
+    await selectElection(order.electionId);
+  } else if (state.sel.holds(order.token)) {
+    // No election can have been picked while the ballot was on its way, so
+    // this is the form it was cast from.
     button.textContent = "Cast ballot";
     button.disabled = false;
-    $("ballot-gate").replaceChildren(el("div", { className: "blocked", textContent: e.message }));
+    showGate(failure);
   }
 }
 
-function renderBoard() {
-  const { board, manifest, head } = state.current;
+function renderBoard(current) {
+  const { board, manifest, head } = current;
+  if (!board) {
+    clearBoard("There is no board until the election opens.");
+    return;
+  }
   const rows = manifest.options.map((option, i) =>
     el("tr", {}, [
       el("td", { textContent: option }),
@@ -580,7 +672,7 @@ function renderBoard() {
   // against OUR tally hash and the manifest's own trustee list -- the
   // canister's `approvals`/`reached` summary is not consulted, for the same
   // reason get_tally is not.
-  const closing = (state.current.approvals ?? []).find((a) => "Close" in a.stage) ?? null;
+  const closing = (current.approvals ?? []).find((a) => "Close" in a.stage) ?? null;
   const attested = eh.trusteesAttesting(closing, manifest, board.tallyHash);
   const trusteeLine = manifest.threshold === 0
     ? "not required by the manifest"
@@ -597,13 +689,16 @@ function renderBoard() {
     ])
   );
 
+  // The bulletin of the election this board was drawn for, whatever is on
+  // screen when the button is pressed.
+  $("export").disabled = false;
   $("export").onclick = () => {
     const bulletin = {
       canister: state.config.pollCanisterId,
-      election: state.current.view,
+      election: current.view,
       manifest,
-      roll: state.current.roll,
-      log: state.current.log,
+      roll: current.roll,
+      log: current.log,
       certified_head: head,
       approvals: closing,
     };

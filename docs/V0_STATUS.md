@@ -60,6 +60,7 @@ build, ic-git under its governor and running the `ic-git#canister` build.
 |---|---|---|
 | Election lifecycle, roll, one-ballot-per-credential | `canisters/poll/src/state.rs` | 50 unit tests |
 | Trustee K-of-N gate on opening and closing (the `ic-multisig` crate, shared with ic-git) | `state.rs::set_trustees`, `approve`, `open`, `close` | `opening_waits_for_k_trustees_to_approve_the_manifest`, `closing_waits_for_trustees_to_attest_the_count`; check H in `tools/verify-election.mjs`; 4 tamper cases |
+| Who may create an election: the canister's controllers and its creators' list. The build names creators (`src/creators.txt`, empty in this repository) and seats them at every install and upgrade, which is how a canister whose only controller is ic-git gets its first; the last creator cannot take themselves off | `state.rs::create_by`, `add_creator`, `remove_creator`, `seat_creators`, `parse_creators` | `only_a_creator_or_a_controller_creates_an_election`, `a_build_seats_the_creators_it_names`, `a_stored_state_takes_the_builds_creators_at_upgrade`, `the_creators_file_is_read_strictly` |
 | Domain-separated, length-prefixed hash rules | `canisters/poll/src/hashing.rs` | property tests over every tree shape |
 | Manifest freezing (question, options, roll, pin, trustees) at open | `state.rs::open` | `roll_and_pin_are_frozen_once_open`, `manifest_is_readable_in_draft_and_is_what_open_freezes` |
 | Hash-chained public ballot log + voter receipt | `state.rs::cast` | `log_chain_is_recomputable_from_the_published_log` |
@@ -72,7 +73,7 @@ build, ic-git under its governor and running the `ic-git#canister` build.
 | Certified module hash and controllers of ic-git's git canister, the poll canister, ic-git, and each of ic-git's two governors (ic-git's core, vendored) | `site/lib/ic-git-core.js`, `provenance.js::canisterState` | live test: verified against the replica's root key, refused under the pinned mainnet key |
 | Governance judgment: poll canister governed by ic-git and running its `<repo>#app` record; ic-git under its pinned governor and running its `ic-git#canister` record; the git canister under its own pinned governor and running its `ic-git#git` record | `site/lib/verifier.js`, section 4 | rule tests; GREEN against mainnet on 2026-10-22, before ic-git's split, and on 2026-12-15 after it (ic-vote's release at ic-git commit `4e0fd44`) |
 | Site host judgment: the canister that served the page is controlled by the git canister alone, serves this repo at the pinned commit by its own certified answer, and runs the `ic-git#site-host` record's build | `site/lib/verifier.js`, section 5; `provenance.js::siteHostState` | rule tests; read against a real host by `tools/site-host-local.sh`, and against mainnet's: GREEN on 2026-12-15, the page served there |
-| Ballot gate driven by the verdict | `site/app.js` | RED blocks; YELLOW requires acknowledgement |
+| Ballot gate driven by the verdict, per election | `site/app.js`, `site/lib/selection.js` | RED blocks; YELLOW requires acknowledgement. Picking another election empties the verdict and the ballot at once, only that election's own check enables a form again, and a cast is admitted only from the form on screen (rule tests over `selection.js`; not driven in a browser) |
 
 Run it all: `tools/check.sh --live`.
 

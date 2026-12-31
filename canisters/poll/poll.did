@@ -328,7 +328,8 @@ service : () -> {
   // UI can render a number, and a client that displays it without recomputing
   // it is trusting exactly the party E2E-V exists to distrust.
   get_tally : (nat64) -> (Result_10) query;
-  // Who may create an election, besides the canister's controllers.
+  // Who may create an election, besides the canister's controllers. The
+  // creators the build names (`creators.txt`) are on it from install.
   list_creators : () -> (vec principal) query;
   // Every election in one reply, which a canister of many cannot send.
   // Kept for the clients that call it; `list_elections_page` is the one to
@@ -344,7 +345,8 @@ service : () -> {
   // Pin the frontend release voters must be running. Draft only.
   pin_release : (nat64, Pin) -> (Result);
   // Take `who` off the creators' list: a controller anyone, a creator
-  // themselves. The elections `who` created stay theirs.
+  // themselves, unless they are the last one on it. The elections `who`
+  // created stay theirs.
   remove_creator : (principal) -> (Result);
   // Replace the eligibility roll. Draft only. Returns the deduplicated size.
   // 
