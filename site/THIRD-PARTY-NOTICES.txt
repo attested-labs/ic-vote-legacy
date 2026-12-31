@@ -1,7 +1,8 @@
 Third-party code in ic-vote's ballot page
 
-ic-vote is licensed under Apache-2.0 (LICENSE in its repository). The page's
-script also contains code from these packages, which keep their own license:
+ic-vote is licensed under the Business Source License 1.1 (LICENSE in its
+repository). The page's script also contains code from these packages, which
+keep their own license:
 
   @noble/curves   https://github.com/paulmillr/noble-curves
   @noble/hashes   https://github.com/paulmillr/noble-hashes
