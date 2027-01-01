@@ -1,6 +1,6 @@
 Third-party code in ic-vote's ballot page
 
-ic-vote is licensed under the Business Source License 1.1 (LICENSE in its
+ic-vote is licensed under the Elastic License 2.0 (LICENSE in its
 repository). The page's script also contains code from these packages, which
 keep their own license:
 

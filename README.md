@@ -159,19 +159,17 @@ prints the page's address at the host to open in a browser.
 
 ## License
 
-The Business Source License 1.1: [LICENSE](LICENSE), for every version
-that carries it. It is not an open source license. The source is
-public, and anyone may read it, build it, change it and run it other
-than in production. Each version becomes Apache-2.0 four years after it
-is published.
+The Elastic License 2.0: [LICENSE](LICENSE), for every version that
+carries it; [NOTICE](NOTICE) names the licensor. It is not an open
+source license, and it has no end date. The source is public, and
+anyone may read it, build it, change it, run it and pass it on, the
+verifier (`tools/verify-election.mjs`, `site/lib/`) included.
 
-Production use is what LICENSE's Additional Use Grant names: the
-verifier (`tools/verify-election.mjs`, `site/lib/`), for anyone, to
-check an election, its ballots, its tally and the page that serves it;
-and using an instance run here, or by someone with permission to run
-one, to create elections, vote and verify. Running the poll canister or
-the ballot page as a service needs permission:
-https://github.com/attested-labs/ic-vote/issues.
+What it does not allow: providing ic-vote to others as a hosted or
+managed service (running the poll canister and the ballot page for
+other people's elections needs permission,
+https://github.com/attested-labs/ic-vote/issues), and removing its
+notices.
 
 What was published before it carries Apache-2.0
 ([licenses/Apache-2.0.txt](licenses/Apache-2.0.txt)) and stays under
