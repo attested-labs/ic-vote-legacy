@@ -108,7 +108,8 @@ below.
   their hashes, and the hosts the page talks to.
 - \`Cargo.toml\`, \`Cargo.lock\`, \`rust-toolchain.toml\`, \`canisters/poll/\`:
   the source of \`app.wasm\`.
-- \`LICENSE\`, \`NOTICE\`: the Elastic License 2.0, for ic-vote. \`site/THIRD-PARTY-NOTICES.txt\` is
+- \`LICENSE\`, \`NOTICE\`: the PolyForm Shield License 1.0.0, for
+  ic-vote. \`site/THIRD-PARTY-NOTICES.txt\` is
   the notice of the MIT code inside \`app.js\`.
 
 ic-git configuration this tree expects, on the repo it is pushed to:

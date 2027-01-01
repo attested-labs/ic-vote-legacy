@@ -159,17 +159,14 @@ prints the page's address at the host to open in a browser.
 
 ## License
 
-The Elastic License 2.0: [LICENSE](LICENSE), for every version that
-carries it; [NOTICE](NOTICE) names the licensor. It is not an open
-source license, and it has no end date. The source is public, and
-anyone may read it, build it, change it, run it and pass it on, the
-verifier (`tools/verify-election.mjs`, `site/lib/`) included.
-
-What it does not allow: providing ic-vote to others as a hosted or
-managed service (running the poll canister and the ballot page for
-other people's elections needs permission,
-https://github.com/attested-labs/ic-vote/issues), and removing its
-notices.
+The PolyForm Shield License 1.0.0: [LICENSE](LICENSE), for every
+version that carries it; [NOTICE](NOTICE) names the licensor. It is not
+an open source license, and it has no end date. The source is public,
+and anyone may read it, build it, change it, run it and pass it on, the
+verifier (`tools/verify-election.mjs`, `site/lib/`) included, for any
+purpose but one: providing a product that competes with ic-vote, or
+with anything its licensor provides using it. That needs permission,
+https://github.com/attested-labs/ic-vote/issues.
 
 What was published before it carries Apache-2.0
 ([licenses/Apache-2.0.txt](licenses/Apache-2.0.txt)) and stays under

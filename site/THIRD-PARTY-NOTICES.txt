@@ -1,8 +1,13 @@
 Third-party code in ic-vote's ballot page
 
-ic-vote is licensed under the Elastic License 2.0 (LICENSE in its
-repository). The page's script also contains code from these packages, which
-keep their own license:
+ic-vote is licensed under the PolyForm Shield License 1.0.0
+(https://polyformproject.org/licenses/shield/1.0.0; LICENSE and NOTICE in its
+repository).
+
+Required Notice: Copyright (c) 2026 Jesse Glass (https://github.com/attested-labs/ic-vote)
+
+The page's script also contains code from these packages, which keep their
+own license:
 
   @noble/curves   https://github.com/paulmillr/noble-curves
   @noble/hashes   https://github.com/paulmillr/noble-hashes
